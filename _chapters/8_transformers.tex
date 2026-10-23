@@ -136,13 +136,15 @@ Finally, adding \textit{residual connections} with $\mathbf{Z}$, yields the stan
 \]
 
 \section{Computational costs}
-If we implemented self-attention with a fully connected network, for a set of $N$ tokens, each with $D$ features, there would be $N^2 D^2 = \mathcal{O}(N^2 D^2)$ independent weights. Therefore, the cost of a forward pass is $\mathcal{O}(N^2 D^2)$.
+If we implemented self-attention with a fully connected network, for a set of $N$ tokens, each with $D$ features, there would be $N^2 D^2 = \mathcal{O}(N^2 D^2)$ independent weights i.e. a weight matrix of size \(ND\times ND\). Since the cost of a forward pass is linear in the number of elements of the weight matrix, it would be $\BigO{N^2 D^2}$ in this case.
 
-Calculating self-attention requires $N$ dot products between $D$-dimensional tokens for each of the $N$ tokens. Therefore, the cost is $\mathcal{O}(N^2 D)$. The forward pass of the fully connected network at the end of the transformer, assuming it has two layers with $D$ weights, costs $\mathcal{O}(N D^2)$, as there are $D \cdot D$ weights for each of the $N$ input tokens. Therefore, the total cost for a transformer is $\mathcal{O}(N^2 D) + \mathcal{O}(N D^2)$.
-
-Moreover, since the matrices $W^{(q)}$, $W^{(k)}$, and $W^{(v)}$ are shared among the $N$ tokens, the backward pass in a transformer is much more efficient than in a fully connected network. Indeed, the number of independent weights is $3 D^2 = \mathcal{O}(D^2)$, assuming $D_k \sim D_v \sim D$.
-
+Whereas, in the described transformer architecture, obtaining the \(\tilde{\mathbf{X}}\) matrix requires calculating \(\mathbf{Q}\mathbf{K}^{T}\), which has cost \(\BigO{N^2 D}\)\footnote{We assume $D_k \sim D_v \sim D$.}, then applying the softmax to the resulting \(N\times N\) matrix, which has cost \(\BigO{N^2}\)\footnote{Applying sigmoid to each element costs \(N^2\), while normalizing every row costs \(2N^2\).}, then calculating \(\bar{\mathbf{X}}=\mathbf{A}\mathbf{V}^T\), which costs \(\BigO{N^2 D}\), and finally calculating a forward pass through the full-connected layer, which costs \(\BigO{ND^2}\).\footnote{The full-connected layer is shared across the input tokens and is assumed to have one hidden layer of \(D\) neurons, resulting in a \(D\times D\) weight matrix.}
+Gathering the costs, we see that the computational complexity of a forward pass in a transformer layer is \(\BigO{N^2 D + ND^2}\).
 Thus, depending on the values of $N$ and $D$, the self-attention layer might dominate the fully connected network or vice versa. However, in general, a transformer is more efficient than a fully connected neural network for computing attention.
+
+The transformer architecture is even more efficient when considering the backward pass. In fact, the matrices $W^{(q)}$, $W^{(k)}$, and $W^{(v)}$ and the fully connected network are shared among the $N$ tokens, leading to \(\BigO{D^2}\) independent weights.
+
+Concerning memory costs, these are dominated by the \(\mathbf{A}\) matrix, which has size \(N\times N\). So, the transformer's memory complexity is \(\BigO{N^2}\), assuming \(N \gg D\).\footnote{With \(N \gg D\), we can neglect the fully connected network \(D\times D\) weight matrix footprint.}
 
 \section{Positional encoding}
 Since both the three weight matrices and the final neural network are shared among the input tokens, a permutation of the input $\mathbf{X}$ causes the same permutation of the output $\tilde{\mathbf{X}}$. However, in natural language, the order of tokens is of crucial importance.
