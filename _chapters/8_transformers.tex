@@ -87,6 +87,7 @@ To introduce asymmetry, instead of using $\mathbf{U}$ as the weight matrix for \
 \end{aligned}
 \]
 We expect that training will result in \(\mathbf{Q}\) making the correct queries, \(\mathbf{K}\) exposing the right information and \(\mathbf{V}\) returning the most useful information.
+Looking at the single vectors, \(\mathbf{q}_i\) will ask for what is needed to build \(\bar{\mathbf{x}}_i\), \(\mathbf{k}_j\) will expose the appropriate information about \(\mathbf{x}_j\) and \(\mathbf{v}_j\) will contain that information.
 
 In this way, the computation becomes:
 \[
