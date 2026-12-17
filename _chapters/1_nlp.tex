@@ -1,7 +1,35 @@
-\chapter{Introduction to Natural Language Processing}
+\chapter{Introduction}
 
 Natural Language Processing (NLP) is the field of study that focuses on the interaction between computers and human language. Its goal is to enable machines to understand, interpret, and generate human language in a way that is both meaningful and useful.
 
 NLP is inherently interdisciplinary, drawing from linguistics, computer science, and artificial intelligence. It addresses the challenge of bridging the gap between the structured logic of machines and the complexity of human communication, which is rich in ambiguity, context, and cultural nuances.
 
 The study of NLP is compelling because it allows us to automate and scale the understanding of vast amounts of textual data, from social media posts to scientific literature. By doing so, it unlocks new possibilities for extracting insights, improving accessibility, and creating more intuitive human-computer interfaces. NLP powers applications that we use daily, such as translation tools, virtual assistants, and sentiment analysis systems, making it a cornerstone of modern technology and a key driver of innovation in how we interact with information.
+
+Over the past few decades, academic research in NLP has undergone a profound transformation, shifting from meticulously handcrafted, task-specific pipelines to vast, general-purpose foundation models.
+
+In its \textit{classical era}, NLP research was largely driven by linguistic rules and statistical machine learning.
+Progress depended heavily on feature engineering --- the painstaking process of designing mathematical representations of text, such as bag-of-words, n-grams, part-of-speech tags, and syntactic parse trees.
+Researchers typically trained isolated, single-purpose models for individual tasks: one classifier for spam detection, another for sentiment analysis, and a completely separate system for named entity recognition.
+While mathematically interpretable and effective in narrow domains, these pipelines were brittle, required extensive domain expertise to build, and struggled to transfer knowledge from one task to another.
+
+The rise of deep learning in the 2010s ushered in the \textit{modern era}, fundamentally altering this paradigm.
+Instead of relying on manually crafted features, researchers began using continuous vector representations --- known as word embeddings --- that allowed models to automatically learn semantic relationships directly from raw text.
+Architectures such as Recurrent Neural Networks (RNNs) and Convolutional Neural Networks (CNNs) enabled end-to-end learning, where a single model could be trained directly on input text to produce outputs.
+Crucially, this period saw the emergence of multi-task learning and \textit{transfer learning}, where models could share internal representations across related problems rather than starting from scratch for every new objective.
+
+The most decisive turning point arrived with the introduction of the \textit{Transformer architecture}, which replaced sequential processing with \textit{self-attention} mechanisms.
+This innovation allowed models to capture long-range dependencies across text efficiently and to scale massively across parallel computing hardware.
+Researchers soon discovered the power of pre-training and fine-tuning: training a single, deep neural network on massive corpora of unlabeled text to predict missing words or next tokens, and then adapting it to downstream tasks with minimal labeled data.
+
+Today, research is anchored by \textit{Large Language Models} (LLMs), which are Transformer-based systems trained on trillions of tokens of diverse human text.
+Rather than training distinct models for translation, summarization, or question answering, a single LLM can perform all of these tasks --- and many more --- through natural language prompting and \textit{in-context learning}.
+
+Despite the breathtaking progress of recent years, studying NLP today is not merely an exercise in cataloging past breakthroughs --- it is both an intellectually beautiful pursuit and a deeply meaningful one: emerging capabilities of LLMs are making us rethink about fundamental definitions of language, understanding, reasoning.
+
+Researchers are still working to explain why certain capabilities emerge unpredictably with scale, how these systems reason and hallucinate, and where their true cognitive and structural limitations lie.
+Uncovering these behaviors requires rigorous scientific curiosity, bridging empirical experimentation with theoretical understanding.
+
+Moreover, the future of NLP should not be confined solely to scaling LLMs.
+Some of the most creative challenges lie beyond them: building energy-efficient models that run on modest hardware, grounding language in the physical and visual world, find new architectures and mechanisms and designing systems that are transparent, trustworthy, and aligned with human values.
+
