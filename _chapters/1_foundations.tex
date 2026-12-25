@@ -1,0 +1,698 @@
+\chapter{Foundations}\label{chap:foundations}
+This chapter introduces the foundational concepts required to understand modern natural language processing and generative language models. In Section~\ref{sec:text-representation} (Text Representation), we trace how raw text is transformed into numerical representations that machines can process—moving from classical count-based approaches such as Bag of Words and $n$-grams to dense word embeddings built via both distributional (co-occurrence and PPMI) and distributed (\textsc{Word2Vec} SGNS) methods—and examine how sub-word tokenization, specifically Byte-Pair Encoding (BPE), bridges the gap between characters and whole words. Section~\ref{sec:language-modeling} (Language Modeling) then builds on these representations to formalize the task of assigning probabilities to sequences of text, introducing perplexity as an evaluation metric, contrasting statistical $n$-gram models with neural language models, and surveying the main decoding strategies used for auto-regressive text generation, from greedy and beam search to modern sampling techniques.
+
+\section{Text Representation}\label{sec:text-representation}
+In classic natural language processing, features were carefully crafted for each tasks, such as language identification, authorship attribution, parts-of-speech tagging, named entity recognition, word dependency and many more.
+
+As words were seen as discrete items, many features often took the form of boolean indicators or counts.
+An indicator feature takes a value \(0\) or \(1\) depending on the existence of a pattern (e.g., the word \textit{dog} is present).
+A count takes a value depending on the number of occurrences of some pattern (e.g., the word \textit{dog} appears 20 times in the document).
+
+\subsection{Bag of Words}
+Given a dictionary of words \(D\) the \keyword{bag of words} representation of a document is a vector \(\mathbf{x}\) of size \(|D|\) where \(x_i=a\) means that the word that has index \(i\) inside the dictionary appears \(a\) times inside the text.
+In this text encoding, each component of \(\mathbf{x}\) is a feature.
+
+Since languages often have very frequent yet not informative words like articles (e.g., \textit{the}), BoWs are usually normalized by observing the dictionary words inside a large corpus.
+
+Note that BoWs do not preserve any information about the order in which words appear within the text.
+
+However, because BoW vectors are simple, interpretable, and work well with fast linear models like support vector machines they are still used for several NLP tasks such as information retrieval (search engines), spam and phishing detection, content filtering, topic clustering and many others.
+
+\subsection{Ngrams}
+Considering only single words (unigrams), we would surely miss negations (e.g., \textit{not good}) and complex words (e.g., \textit{New York}), degrading model performance on tasks such as sentiment analysis.
+
+We can capture such expressions by considering \keyword{ngrams}, sequences of \(n\) consecutive words instead of single words (unigrams).
+For example, \textit{New York} is a bigram (\(n = 2\)).
+
+A bag of bigrams representation is of course much more powerful that a simple BoW, since it captures much more feature combinations, at the cost of a much larger dictionary (\(|V|\approx |V|^2\)).
+However, one should not just replace unigrams with bigrams, since single word signals can be very useful.
+For this reason, and because it is hard to determine the optimal value for \(n\) a priori, the common solution is to train the model on the downstream task and use weight regularization\footnote{
+    Regularization is a technique used to penalize large weights in a model, thereby encouraging to assign zero weight to irrelevant features and incrementing the weight value to very important features only.
+    This is done by adding a penalty term to the loss function proportional to the absolute value of a weight (\(L_1\) regularization) or its squared value (\(L_2\) regularization) or both (ElasticNet).
+}
+to find the significant unigrams, bigrams, trigrams etc., pruning the others to obtain a much lighter model.
+
+\subsection{Preserving Order}
+Although BoW is very efficient with linear models, as mentioned it does preserve word order.
+The most natural way of encoding order is to represent text as a sequence of words.
+While in the BoW encoding features were word counts, in this sequence representation features are the words themselves.
+
+In this way, a text of length \(n\) would be represented by a sequence \(\langle \mathbf{x}_1, \ldots, \mathbf{x}_n\rangle\).
+
+But, how to represent words in a way that computers can understand? In other words, how can we represent words using numbers?
+
+\subsection{Word Representations}
+One way is to represent a word by using its dictionary index, but, in this way, words with higher indices would impact more on the model output, introducing an unacceptable bias.
+
+Another, unbiased way of representing a word is by using a \keyword{one-hot representation}: each word is a vector \(\mathbf{x}\) of dimension \(|V|\) where each component \(x_i\) is such that:
+\[
+    x_i =
+    \begin{cases}
+        1, &\text{if } i \text{ is the word's dictionary index} \\
+        0, &\text{otherwise}
+    \end{cases}
+\]
+meaning that each word vector will have only a single \(1\) and all zeroes.
+Note that a one-hot encoded word is equivalent to a BoW encoding of a text containing only that word.
+
+Now, consider representing a text of length \(n\) using a sequence of one-hot encoded words: the sequence would be a vector of size \(n\cdot|V|\), where \(|V|\) is the dictionary size.
+It is clear that this dimension is not manageable, and it is also clear that this representation is too sparse.
+Moreover, with one-hot encoding, words are equally similar and dissimilar between each other, because we cannot calculate meaningful distances between one-hot encoded vectors, while we know that the word \textit{pizza} is more similar to \textit{burger} than to \textit{car}.
+
+In contrast, representing words with small, dense vectors would allow all the aforementioned desirata.
+These dense vectors are called \keyword{word embeddings} --- since they can be seen as big word vectors embedded in a much smaller space --- and allow great generalization with respect to one-hot encodings. For example, with these embeddings, we expect the following expression to be almost verified:
+\[
+v(\text{king}) - v(\text{man}) + v(\text{woman}) \sim v(\text{queen}).
+\]
+Word embeddings stem from the \keyword{distributional hypothesis of language}, whereby the meaning of a word can be determined by observing the contexts in which that word appears and that similar words appear in similar contexts.
+Starting from these idea, many algorithms and approaches were proposed to build word embeddings, ranging from statistical derivations to neural networks training.
+All of these approaches fundamentally extract a word embedding by looking at the context in which the word appears. A word context is generally defined as the words surrounding the interested word and many ways of representing a context have been proposed.
+
+\subsection{Building Embeddings}
+In this section, we will see two different frameworks to build word embeddings: the distributional, count-based method and the distributed, neural network-based one.
+Although they might seem very distant, they stem from the distributional hypothesis of language and are mathematically equivalent.
+
+\subsubsection{Distributional Approach}
+The distributional approach starts by building a word-context matrix \(\mathbf{M}\) of dimensions \(|V_w|\times|V_c|\), where \(V_w\) is the word vocabulary and \(V_c\) is the context vocabulary, such that \(m_{ij}\) measures how much the word with index \(i\) and the context with index \(j\) are related.
+Many ways of defining a context and many ways of assigning such scores have been proposed, but we will consider the most used and intuitive ones.
+
+One way of defining a context is the \(k\)gram appearing at the left or right of the target word.
+For example, in the sentence \textit{Bears eat beets}, considering \(k=1\), the word \textit{eat} appears in two contexts: \textit{Bears eat} and \textit{eat beets}.
+Counting the occurrences of these contexts within the corpus for each target word leads to a word-word co-occurrence matrix \(\mathbf{M}\), where both indices \(i\) and \(j\) run on the word vocabulary \(V_w\) and \(m_{ij}\) measures the co-occurrence between the words with indices \(i\) and \(j\).
+It has been observed that low values of \(k\) create syntactic associations --- interchangeable words get very \textit{similar} word vectors --- while higher values of \(k\) create more topical associations --- words that belong to the same topic get \textit{similar} vectors.
+
+\begin{example}{}
+Consider the following toy corpus made of these very simple sentences: \textit{the team won the game}, \textit{the team won the cup}, \textit{the chef baked the cake}, \textit{the chef baked the bread}.
+
+Using a symmetric context window of $\pm 1$, we obtain the following $9 \times 9$ matrix $\mathbf{M}$:
+
+\begin{center}
+\begin{tabular}{l|ccccccccc}
+ & \textbf{the} & \textbf{team} & \textbf{won} & \textbf{game} & \textbf{cup} & \textbf{chef} & \textbf{baked} & \textbf{cake} & \textbf{bread} \\
+\hline
+\textbf{the}   & 0 & 2 & 2 & 1 & 1 & 2 & 2 & 1 & 1 \\
+\textbf{team}  & 2 & 0 & 2 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{won}   & 2 & 2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{game}  & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{cup}   & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{chef}  & 2 & 0 & 0 & 0 & 0 & 0 & 2 & 0 & 0 \\
+\textbf{baked} & 2 & 0 & 0 & 0 & 0 & 2 & 0 & 0 & 0 \\
+\textbf{cake}  & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{bread} & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\end{tabular}
+\end{center}
+    which is symmetric since when a word \(x\) has \(y\) in context then also \(y\) has \(x\) in context.
+\end{example}
+
+The previous example highlights a problem with stopwords (e.g., \textit{the}, \textit{a}): almost every word co-occur with the word \textit{the}, but this co-occurrence is not informative whatsoever, or rather, it causes very different words to have the same row vectors (e.g. \textit{game}, \textit{cup}, \textit{cake} and \textit{bread}).
+
+The idea is then to not just count the co-occurrence but to favor informative contexts, i.e. the ones that occur more with the target word than with the other ones.
+One metric that can be used to achieve this behavior is the \textit{pointwise mutual information} (PMI), that can be estimated empirically with occurrences\footnote{Each probability \(\Pr(x)\) can be estimated by calculating the number of occurrence of \(x\) over the total occurrences \(|V|\): \[\Pr(x)\approx\frac{\#x}{|V|}.\]}:
+\[
+    \text{PMI}(w,c)=\log\frac{\Pr(w,c)}{\Pr(w)\Pr(c)} \approx \log\left(\frac{\#(w,c)\cdot |V|}{\#(w)\#(c)}\right).
+\]
+Since we have pairs with zero co-occurrence, we actually use \textit{positive PMI} (PPMI) to avoid infinite values (\(\log 0 = -\infty\)): \(\text{PMI}=\max\set{0, \text{PMI}(w,c)}\).
+
+\begin{example}{}
+Consider the following corpus: \textit{the team won matches}, \textit{the team won matches}, \textit{the chef baked bread}, \textit{the chef baked bread}, \textit{the team met the chef}, \textit{the referee yelled}.
+
+Using a symmetric $\pm 1$ window over the 10-word vocabulary, we obtain the following word-word co-occurrence matrix:
+
+\begin{center}
+\small
+\begin{tabular}{l|cccccccccc}
+ & \textbf{the} & \textbf{team} & \textbf{won} & \textbf{matches} & \textbf{chef} & \textbf{baked} & \textbf{bread} & \textbf{met} & \textbf{referee} & \textbf{yelled} \\
+\hline
+\textbf{the}     & 0 & 3 & 0 & 0 & 3 & 0 & 0 & 1 & 1 & 0 \\
+\textbf{team}    & 3 & 0 & 2 & 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
+\textbf{won}     & 0 & 2 & 0 & 2 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{matches} & 0 & 0 & 2 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{chef}    & 3 & 0 & 0 & 0 & 0 & 2 & 0 & 0 & 0 & 0 \\
+\textbf{baked}   & 0 & 0 & 0 & 0 & 2 & 0 & 2 & 0 & 0 & 0 \\
+\textbf{bread}   & 0 & 0 & 0 & 0 & 0 & 2 & 0 & 0 & 0 & 0 \\
+\textbf{met}     & 1 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{referee} & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 \\
+\textbf{yelled}  & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 \\
+\end{tabular}
+\end{center}
+
+\noindent
+Applying \(\operatorname{PPMI}\) to this yields the following matrix:
+
+\begin{center}
+\small
+\begin{tabular}{l|cccccccccc}
+ & \textbf{the} & \textbf{team} & \textbf{won} & \textbf{matches} & \textbf{chef} & \textbf{baked} & \textbf{bread} & \textbf{met} & \textbf{referee} & \textbf{yelled} \\
+\hline
+\textbf{the}     & 0 & 1.17 & 0 & 0 & 1.43 & 0 & 0 & 1.17 & 1.17 & 0 \\
+\textbf{team}    & 1.17 & 0 & 1.58 & 0 & 0 & 0 & 0 & 1.58 & 0 & 0 \\
+\textbf{won}     & 0 & 1.58 & 0 & 3.17 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{matches} & 0 & 0 & 3.17 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{chef}    & 1.43 & 0 & 0 & 0 & 0 & 1.85 & 0 & 0 & 0 & 0 \\
+\textbf{baked}   & 0 & 0 & 0 & 0 & 1.85 & 0 & 3.17 & 0 & 0 & 0 \\
+\textbf{bread}   & 0 & 0 & 0 & 0 & 0 & 3.17 & 0 & 0 & 0 & 0 \\
+\textbf{met}     & 1.17 & 1.58 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\textbf{referee} & 1.17 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 4.17 \\
+\textbf{yelled}  & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 4.17 & 0 \\
+\end{tabular}
+\end{center}
+\end{example}
+
+From the previous example, we can see that while \(\operatorname{PPMI}\) correctly suppresses stopwords dominance, it assigns high values to those rare words that happen to appear always together, i.e. \(4.17\), the highest assigned value, to \textit{referee} and \textit{yelled}, which occur only once and together.
+For this reason, it is recommended to either introduce a co-occurrence threshold \(t\) for the PPMI metric to activate or to drop very rare words. With the activation threshold, the \(\operatorname{PPMI}\) value becomes:
+\[
+    \operatorname{PPMI}_t(w,c) = \begin{cases}
+        \operatorname{PPMI}(w,c), &\text{if } \#(w,c) \geq t \\
+        0, &\text{otherwise}
+    \end{cases}
+\]
+For example, for \(t=1\), we would have zeroed out the high \(\operatorname{PPMI}\) value obtained for \textit{referee} and \textit{yelled} which co-occur only once.
+
+So far, the resulting word-context matrix exibits good properties but its very big --- and so hard to work with --- and sparse, causing the resulting word vectors to not generalize at all on context with which the word never co-occurred.
+For this reason, we may calculate a low-rank representation of the matrix through, for example, \textit{singular value decomposition}, mitigating both issues and obtaining dense word vectors, at the cost of losing vector explainability: after SVD we cannot know anymore the meaning of a vector component.
+
+\subsubsection{Distributed Approach}
+Instead of calculating the word-context matrix, distributed approaches build word embeddings by training a neural network, which is computationally cheaper than calculating SVD on a huge matrix.
+
+The most popular distributed method is \textsc{Word2Vec} with Skip-Gram context representation and Negative-Sampling training objective --- this is also called the SGNS variant.
+This method trains a very simple neural network to assign a high score to \textit{good} word-context pairs and a low score to \textit{bad} ones.
+For each good word-context pair \((w,c)\in D\) --- where \(D\) is the set of good pairs ---, we want to estimate its probability of belonging to \(D\), while for each bad pair \((\bar{w},c)\in\bar{D}\) --- where \(\bar{D}\) is the set of bad pairs --- we want to estimate its probability of belonging to \(\bar{D}\).
+Formally, given a random variable \(D\) s.t. \(D=1\) when \((w,c)\in D\) and \(D=0\) when \((w,c)\in\bar{D}\), the overall goal is to maximize the log-likelihood of the data \(D \cup \bar{D}\):
+\[
+    \mathcal{L}_{\theta}(D, \bar{D}) = \sum_{(w,c)\in D}\log\Pr(D=1\mid w,c) + \sum_{(w,c)\in \bar{D}}\log\Pr(D=0\mid w,c)
+\]
+which is the aforementioned Negative-Sampling training objective.
+
+Let's now describe the construction protocol of \(\bar{D}\): for each \textit{good} word-context pair \((w,c)\in D\), we sample \(m\) words \(w_1, \ldots, w_m\) according to their corpus-based frequency and add the pairs \((w_1,c), \ldots, (w_m,c)\) to \(\bar{D}\).
+
+The probability of a word-context pair to be assigned to \(D\) is modeled with a sigmoid function:
+\[
+    \Pr(D=1\mid w,c) = \frac{1}{1 + e^{-s(w,c)}}
+\]
+where \(s(w,c)\) is the score assigned by the neural network to the word-context pair \((w,c)\), while the probability of a bad word-context pair is simply calculated as
+\[
+    \Pr(D=0\mid w,c) = 1- \frac{1}{1 + e^{-s(w,c)}}
+\]
+The score function is implemented as:
+\[
+    s(w,c) = w\cdot c.
+\]
+For this last formula to make sense, we need to encode the context with a vector of the same dimension of the word vector.
+
+In the Skip-Gram context representation variant, the words of the context are assumed independent and considered as separate contexts. This means that a context \(c\) of \(k\) words, is treated as \(k\) different contexts of unigrams, meaning that \(\Pr(D=1\mid w,c)\) becomes:
+\[
+    \Pr(D=1\mid w,c) = \prod_{i=1}^{k}\frac{1}{1 + e^{-w\cdot c_i}}.
+\]
+Concerning the neural network, we have two weight matrices \(W, C \in \mathbb{R}^{|V|\times d}\), where \(d\) is the word embedding dimension.
+Each row \(W_i\) is the representation of the \(i\)-th word of the corpus vocabulary when the word is the target word, while each row \(C_i\) is the representation of the \(i\)-th word when the word is a context word.\footnote{
+    Having two distinct matrices \(W,C\) instead of just use \(W\) for both target words and context words. Decoupling the target words from the context words. This allows separate, clean goals: the target words embeddings are optimized to well relate with the context while the context words are optimized to do so with the target words.
+    Moreover, this prevents words from having huge scores with themselves when the target word is also present in the context.
+}
+
+To calculate \(s(w,c)\), supposing \(w\) and \(c\) are respectively the \(i\)-th and \(j\)-th word of the vocabulary, we calculate: 
+\begin{align}
+    w &= W^{\top} x_w \\
+    c &= C^{\top} x_c
+\end{align}
+with \(x_w\in \mathbb{R}^{|V|\times 1}\) being a one-hot encoded vector s.t. \([x_w]_i=1\) and \([x_w]_j=0, \forall j\neq i\), as well as \(x_c\).
+
+For each word-context pair \((w,c)\) and its negative samples, we calculate the scores and the calculate the probabilities like described above, calculate the likelihood of this \textit{mini-batch} and update the weight matrices accordingly by means of gradient ascent.\footnote{Actually, optimizers usually require a minimization problem to solve with gradient descent. However, this is irrelevant to our formal tractation.}
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    % Node styles
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.25cm,
+        minimum height=0.72cm,
+        align=center,
+        draw
+    },
+    target/.style={base, fill=blue!12, draw=blue!65!black},
+    posnode/.style={base, fill=teal!12, draw=teal!65!black},
+    neg/.style={base, fill=red!10, draw=red!65!black},
+    op/.style={
+        circle,
+        minimum size=0.68cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    logbox/.style={
+        base,
+        minimum width=1.15cm,
+        minimum height=0.62cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    lossbox/.style={
+        base,
+        minimum width=7.2cm,
+        minimum height=0.85cm,
+        fill=orange!15,
+        draw=orange!75!black
+    },
+    arr/.style={->, draw=black!75},
+    warr/.style={->, draw=blue!65!black, thick},
+    carr/.style={->, draw=teal!65!black, thick}
+]
+
+% -------------------------------------------------------
+% Row 0: One-hot Inputs (y = 0)
+% -------------------------------------------------------
+\node[target]  (xw)  at (0,    0) {$x_w$};
+
+\node[posnode] (xc1) at (3.0,  0) {$x_{c_1}$};
+\node          (d0p) at (4.5,  0) {$\cdots$};
+\node[posnode] (xck) at (6.0,  0) {$x_{c_k}$};
+
+\node[neg]     (xn1) at (9.0,  0) {$x_{w_1}$};
+\node          (d0n) at (10.5, 0) {$\cdots$};
+\node[neg]     (xnm) at (12.0, 0) {$x_{w_m}$};
+
+% -------------------------------------------------------
+% Row 1: Embedding Lookups (y = 1.45)
+% -------------------------------------------------------
+\node[target]  (W)   at (0,    1.45) {$W^\top$};
+
+\node[posnode] (Cp1) at (3.0,  1.45) {$C^\top$};
+\node          (d1p) at (4.5,  1.45) {$\cdots$};
+\node[posnode] (Cpk) at (6.0,  1.45) {$C^\top$};
+
+\node[neg]     (Wn1) at (9.0,  1.45) {$W^\top$};
+\node          (d1n) at (10.5, 1.45) {$\cdots$};
+\node[neg]     (Wnm) at (12.0, 1.45) {$W^\top$};
+
+% -------------------------------------------------------
+% Row 2: Embedding Vectors (y = 2.9)
+% -------------------------------------------------------
+\node[target]  (w)   at (0,    2.9) {$w$};
+
+\node[posnode] (c1)  at (3.0,  2.9) {$c_1$};
+\node          (d2p) at (4.5,  2.9) {$\cdots$};
+\node[posnode] (ck)  at (6.0,  2.9) {$c_k$};
+
+\node[neg]     (wn1) at (9.0,  2.9) {$w_1$};
+\node          (d2n) at (10.5, 2.9) {$\cdots$};
+\node[neg]     (wnm) at (12.0, 2.9) {$w_m$};
+
+% -------------------------------------------------------
+% Row 3: Dot Products / Scores (y = 4.6)
+% -------------------------------------------------------
+\node[op] (dp1) at (3.0,  4.6) {$\cdot$};
+\node     (d3p) at (4.5,  4.6) {$\cdots$};
+\node[op] (dpk) at (6.0,  4.6) {$\cdot$};
+
+\node[op] (dn1) at (9.0,  4.6) {$\cdot$};
+\node     (d3n) at (10.5, 4.6) {$\cdots$};
+\node[op] (dnm) at (12.0, 4.6) {$\cdot$};
+
+% -------------------------------------------------------
+% Row 4: Sigmoid / Probabilities (y = 5.95)
+% -------------------------------------------------------
+\node[posnode] (sp1) at (3.0,  5.95) {$\sigma(s)$};
+\node          (d4p) at (4.5,  5.95) {$\cdots$};
+\node[posnode] (spk) at (6.0,  5.95) {$\sigma(s)$};
+
+\node[neg]     (sn1) at (9.0,  5.95) {$1-\sigma(s)$};
+\node          (d4n) at (10.5, 5.95) {$\cdots$};
+\node[neg]     (snm) at (12.0, 5.95) {$1-\sigma(s)$};
+
+% -------------------------------------------------------
+% Row 5: Logarithms (y = 7.3)
+% -------------------------------------------------------
+\node[logbox] (lp1) at (3.0,  7.3) {$\log(\cdot)$};
+\node         (d5p) at (4.5,  7.3) {$\cdots$};
+\node[logbox] (lpk) at (6.0,  7.3) {$\log(\cdot)$};
+
+\node[logbox] (ln1) at (9.0,  7.3) {$\log(\cdot)$};
+\node         (d5n) at (10.5, 7.3) {$\cdots$};
+\node[logbox] (lnm) at (12.0, 7.3) {$\log(\cdot)$};
+
+% -------------------------------------------------------
+% Row 6 & 7: Summation & Log-Likelihood
+% -------------------------------------------------------
+\node[op, fill=orange!20, draw=orange!75!black, minimum size=0.8cm] (sum) at (7.5, 8.85) {$\sum$};
+\node[lossbox] (L) at (7.5, 10.25)
+    {$\displaystyle \mathcal{L}_{\theta} = \sum_{i=1}^{k}\log\sigma(w\cdot c_i) + \sum_{j=1}^{m}\log\bigl(1-\sigma(w_j\cdot c)\bigr)$};
+
+% -------------------------------------------------------
+% Background grouping boxes
+% -------------------------------------------------------
+\begin{scope}[on background layer]
+    \node[
+        draw=blue!45!black, dashed, rounded corners=6pt, fill=blue!4,
+        inner sep=8pt, fit=(xw)(W)(w),
+        label={[blue!65!black, font=\footnotesize\bfseries]below:Target word}
+    ] {};
+    \node[
+        draw=teal!55!black, dashed, rounded corners=6pt, fill=teal!4,
+        inner sep=8pt, fit=(xc1)(xck)(Cp1)(Cpk)(c1)(ck),
+        label={[teal!65!black, font=\footnotesize\bfseries]below:Context ($k$ words)}
+    ] (ctxbox) {};
+    \node[
+        draw=red!55!black, dashed, rounded corners=6pt, fill=red!4,
+        inner sep=8pt, fit=(xn1)(xnm)(Wn1)(Wnm)(wn1)(wnm),
+        label={[red!55!black, font=\footnotesize\bfseries]below:Negative words ($m$ samples)}
+    ] {};
+\end{scope}
+
+% -------------------------------------------------------
+% Connections: Inputs -> Lookups -> Vectors
+% -------------------------------------------------------
+\draw[arr] (xw)  -- (W);
+\draw[arr] (W)   -- (w);
+
+\draw[arr] (xc1) -- (Cp1);
+\draw[arr] (Cp1) -- (c1);
+\draw[arr] (xck) -- (Cpk);
+\draw[arr] (Cpk) -- (ck);
+
+\draw[arr] (xn1) -- (Wn1);
+\draw[arr] (Wn1) -- (wn1);
+\draw[arr] (xnm) -- (Wnm);
+\draw[arr] (Wnm) -- (wnm);
+
+% -------------------------------------------------------
+% Connections: Vectors -> Dot products
+% -------------------------------------------------------
+% Context vectors go straight up to good-pair dot products
+\draw[arr] (c1)  -- (dp1);
+\draw[arr] (ck)  -- (dpk);
+
+% Negative word vectors go straight up to bad-pair dot products
+\draw[arr] (wn1) -- (dn1);
+\draw[arr] (wnm) -- (dnm);
+
+% Target vector w routed to good-pair dot products
+\draw[warr] (w.north) -- (0, 3.85) -- (5.2, 3.85) |- (dpk.west);
+\draw[warr] (2.2, 3.85) |- (dp1.west);
+
+% Context c routed cleanly above the red box to bad-pair dot products
+\draw[carr] (ctxbox.east |- 0, 3.45) -- (ctxbox.east |- 0, 3.90) -- node[above, font=\scriptsize, pos=0.13]{$c_1,\ldots,c_k$} (11.2, 3.90) |- (dnm.west);
+\draw[carr] (8.2, 3.90) |- (dn1.west);
+
+% -------------------------------------------------------
+% Connections: Dot -> Sigmoid -> Log -> Sum -> Loss
+% -------------------------------------------------------
+\draw[arr] (dp1) -- (sp1);
+\draw[arr] (dpk) -- (spk);
+\draw[arr] (dn1) -- (sn1);
+\draw[arr] (dnm) -- (snm);
+
+\draw[arr] (sp1) -- (lp1);
+\draw[arr] (spk) -- (lpk);
+\draw[arr] (sn1) -- (ln1);
+\draw[arr] (snm) -- (lnm);
+
+\draw[arr] (lp1.north) -- (sum.south west);
+\draw[arr] (lpk.north) -- (sum.south);
+\draw[arr] (ln1.north) -- (sum.south);
+\draw[arr] (lnm.north) -- (sum.south east);
+
+\draw[arr] (sum) -- (L);
+
+\end{tikzpicture}%
+}
+\caption{Bottom-up computational graph of Skip-Gram with Negative Sampling (SGNS) for a target word $w$, context words $c_1, \dots, c_k$, and negative word samples $w_1, \dots, w_m$ paired with the context words $c_1, \dots, c_k$. All $W^\top$ blocks share the same target matrix $W$, and all $C^\top$ blocks share the same context matrix $C$.}
+\label{fig:sgns-comp-graph}
+\end{figure}
+
+After training, the \(W\) will contain the word embeddings, while the \(C\), which will contain the context words embeddings will be discarded.
+However, we now observe that the product between the two matrices looks somewhat familiar:
+\[
+    W\cdot C = M'\in \mathbb{R}^{|V_w|\times|V_c|}.
+\]
+In fact, researchers demonstrated that the value, for each element of this matrix \(M'\), that maximizes the described objective function with \(k\) negative samples per word-context pair is
+\[
+    M'_{w,c} = PMI(w,c) - \log k.
+\]
+So this distributed approach is implicitly factorizing the PMI matrix described before without ever building it!
+The presented distributional and distributed methods are hence equivalent, but this \textsc{Word2Vec} variant is more efficient on huge corpora.
+
+\subsection{Tokenization}
+What happens when the text contains a word for which we cannot provide an embedding? This could be caused by a mispell or a word that was not encountered during training.
+An obvious solution would be to define an out-of-vocabulary (\texttt{OOV}) embedding to cover these cases. This special token would be learnt during training by dropping out rare words randomly. However, this method is neither elegant nor powerful.
+
+Another, more promising line of research was the one of character-based embeddings: instead of deriving word embeddings, one can derive an embedding for each character. This method guarantees that every possible word can be encoded by combining the embeddings of its characters and yields the tiniest possible dictionary, which is desirable for both memory and compute.
+The main limitation of character-based embeddings, though, is that they work especially on syntax rather than semantics.
+Consequently, the words \textit{cut} and \textit{but} would probably lie close in the hidden space --- as they share two characters out of three --- of the model while not being really related.
+In fact, character-based embeddings have shown to be effective on syntactic tasks like part-of-speech tagging --- a capital letter in the middle of a text is a strong indicator of a proper noun ---, but not as much on semantic tasks like sentiment analysis.
+
+Unsurprisingly, the optimal solution lies in the middle, that is in sub-word embeddings.
+Instead of restricting embeddings to characters or whole words, we can consider meaningful parts of words called \keyword{tokens}.
+In this way, we can solve the issues mentioned before: token embeddings store both syntactic and semantical information; every possible word can be factorized in tokens; tokens are far less than words, leading to small embedding tables.
+
+Once obtained a token vocabulary, one can apply the exact same algorithms to build token embeddings instead of word embeddings.
+
+\subsubsection{BPE Tokenization}
+A simple yet effective way of building a token vocabulary is by merging pairs of tokens that happen to be frequently adjacent into new tokens.
+This is done iteratively with the following high-level framework: 
+\begin{enumerate}
+    \item Count the occurrences of all adjacent pairs of tokens within the corpus and get the most frequent pair \(x_i x_j\).
+    \item Merge \(x_i\) and \(x_j\) into a new token \(x_k\) and keep track of this merge rule into a bottom-up forest data structure having the characters as leaves, intermediate tokens as internal nodes and final tokens as roots. When merging, place the actual representation of \(x_k\), obtained by concatenating the representations of \(x_i\) and \(x_j\), into an index-representation lookup table.
+    \item Apply the merge rule by replacing every occurrence of \(x_i x_j\) with \(x_k\).
+    \item Stop if \(k\) has reached the specified maximum value or if every token has only one occurrence.
+\end{enumerate}
+At the very beginning, every token is a single symbol (e.g. \textit{a}, \textit{.}, \textvisiblespace) and gets numerated with an index. Every time a new token is created with a merge operation it gets assigned the least available token index \(k\), with \(k+1\) being the new number of tokens.
+
+\begin{example}{}
+Consider the toy corpus \texttt{aaabdaaabac}. The initial vocabulary consists of the base tokens $x_0 = \texttt{a}$, $x_1 = \texttt{b}$, $x_2 = \texttt{c}$, and $x_3 = \texttt{d}$.
+
+    Applying the described algorithm with \(k=\infty\) yields three merges:
+\begin{enumerate}
+    \item Starting from \(x_0 x_0 x_0 x_1 x_3 x_0 x_0 x_0 x_1 x_0 x_2\), the most frequent pair is $(x_0, x_0)$. We merge it into $x_4 = x_0 x_0$, giving: \(x_4 x_0 x_1 x_3 x_4 x_0 x_1 x_0 x_2\).
+    \item The most frequent pairs are $(x_4, x_0)$ and $(x_0, x_1)$, but we choose the one with the highest indices\footnote{This is just a protocol for this specific example.}, i.e. $(x_4, x_0)$, and merge it into \(x_5=x_4 x_0\), giving \(x_5 x_1 x_3 x_5 x_1 x_0 x_2\). 
+    \item The most frequent pair is now $(x_5, x_1)$. Merging it into $x_6 = x_5 x_1$ gives: \(x_6 x_3 x_6 x_0 x_2\).
+\end{enumerate}
+
+The resulting merge forest has the base tokens as leaves, intermediate merges ($x_4, x_5$) as internal nodes, and final tokens ($x_6, x_3, x_2$) as roots:
+
+\begin{center}
+\begin{tikzpicture}[
+    node_style/.style={draw, rounded corners=2pt, minimum width=1.1cm, minimum height=0.65cm, align=center, font=\small},
+    root/.style={node_style, fill=gray!15, thick},
+    edge_style/.style={->, >=stealth, semithick},
+    merge_label/.style={font=\scriptsize\bfseries, fill=white, inner sep=1.5pt, circle, draw=gray!60}
+]
+    % Leaves (level 0)
+    \node[node_style] (x0a) at (0, 0)   {$x_0$: \texttt{a}};
+    \node[node_style] (x0b) at (1.5, 0) {$x_0$: \texttt{a}};
+    \node[node_style] (x0c) at (3.0, 0) {$x_0$: \texttt{a}};
+    \node[node_style] (x1)  at (4.5, 0) {$x_1$: \texttt{b}};
+
+    % Unmerged roots (also leaves)
+    \node[root] (x3) at (6.6, 0) {$x_3$: \texttt{d}};
+    \node[root] (x2) at (8.2, 0) {$x_2$: \texttt{c}};
+
+    % Level 1
+    \node[node_style] (x4) at (0.75, 1.35) {$x_4$: \texttt{aa}};
+
+    % Level 2
+    \node[node_style] (x5) at (1.875, 2.7) {$x_5$: \texttt{aaa}};
+
+    % Level 3 (root)
+    \node[root] (x6) at (3.1875, 4.05) {$x_6$: \texttt{aaab}};
+
+    % Bottom-up merge arrows
+    \draw[edge_style] (x0a) -- (x4);
+    \draw[edge_style] (x0b) -- (x4);
+
+    \draw[edge_style] (x4)  -- (x5);
+    \draw[edge_style] (x0c) -- (x5);
+
+    \draw[edge_style] (x5)  -- (x6);
+    \draw[edge_style] (x1)  -- (x6);
+
+    % Merge order labels
+    \node[merge_label] at (0.75, 0.72)  {1};
+    \node[merge_label] at (1.785, 2.02) {2};
+    \node[merge_label] at (3.05, 3.32) {3};
+\end{tikzpicture}
+\end{center}
+
+The corresponding index-representation lookup table stores the concatenated actual representation for each token index:
+
+\begin{center}
+\begin{tabular}{|c|c|c|}
+    \hline
+    Index & Representation & Merge Rank \\
+    \hline
+    $0$ & \texttt{a} & Base byte \\
+    $1$ & \texttt{b} & Base byte \\
+    $2$ & \texttt{c} & Base byte \\
+    $3$ & \texttt{d} & Base byte \\
+    \hline
+    $4$ & \texttt{aa} & \(1\) \\
+    $5$ & \texttt{aaa} & \(2\) \\
+    $6$ & \texttt{aaab} & \(3\) \\
+    \hline
+\end{tabular}
+\end{center}
+\end{example}
+
+The described algorithm could be named \q{Symbol-Pair Encoding tokenization}, while the one that is actually used is the Byte-Pair Encoding tokenization algorithm.
+Of course, the only difference between these two is that BPE works with bytes instead of symbols.
+In fact, each symbol is actually a Unicode \textit{code point} to which is assigned a unique code like \texttt{U+0104}.
+Because Unicode defines over 150,000 assigned characters and has room for over one million code points, using directly code points as base tokens would yield a huge vocabulary just considering base tokens and so without any merge rules.
+Instead, we use UTF-8\footnote{UTF stands for Unicode Transformation Format.} encoding, which is a variable length format that represents very common symbols (like ASCII characters and others) with just one byte, slightly less frequent symbols with two bytes, and up to four bytes for rare ones.
+A UTF-8 encoded text is hence made of bytes, where each symbols translate to one or more bytes.\footnote{Given a byte, how do we know whether it is the first, second, third, or fourth byte of a character? And how to know how many bytes to read to decode the next code point? UTF-8 uses self-synchronizing binary prefixes to encode code point lengths: a 1-byte code point begins with \texttt{0}; a multi-byte sequence of \(n \in \{2,3,4\}\) bytes begins with \(n\) leading ones followed by a zero (\texttt{110}, \texttt{1110}, \texttt{11110}), and each subsequent continuation byte begins with \texttt{10}, with the remaining bits storing the code point.}
+Once we have UTF-8 encoded our corpus, we can apply the algorithm described before by considering and merging bytes instead of abstract symbols.
+
+Once the algorithm terminates and we have our merge forest, we can encode an input text and decode an output test. Encoding and decoding a text should yield the original text back, but this is not guaranteed since not all bytes are UTF-8 valid encodings.
+
+\paragraph{Encoding}
+Starting from the raw byte sequence, we iteratively find the adjacent token-pair with the lowest merge rank (i.e., created earliest during training) and replace it with its merged token, repeating until no adjacent pair matches a learned merge rule.
+
+\paragraph{Decoding}
+In a single pass over the encoded text, we replace each token with its corresponding byte by consulting the token dictionary look-up table.
+
+\paragraph{Forced Splits}
+Very common words such as \texttt{dog} often appear close to other tokens like \texttt{\textvisiblespace}, \texttt{'s}, \texttt{!}, \texttt{.}, \texttt{?},  in \texttt{dog\textvisiblespace}, \texttt{dog's}, \texttt{dog!}, \texttt{dog.}, \texttt{dog?}.
+The described BPE algorithm could at some point merge \texttt{dog} with one of these tokens, creating a new token, which would be misleading: we want our \texttt{dog} to have a single token and we want punctuation and possessive case to be separate tokens.
+But how do we forbid the BPE algorithm to perform these merges?
+The solution is quite easy: before UTF-8 encoding, we split our corpus using a regular expression that separates words from punctuation, numbers, trailing spaces, leaving one leading space before if possible.
+This split, called \textit{pre-tokenization}, creates several chunks: BPE will only make chunk-\textit{local} merges, without ever crossing chunk boundaries, but token-pair counting will be corpus-\textit{global}.
+
+\noindent
+Pre-tokenization would split:
+\begin{itemize}
+    \item \texttt{The\textvisiblespace dog's\textvisiblespace toy!} as \texttt{(The)(\textvisiblespace dog)('s)(\textvisiblespace toy)(!)}
+    \item \texttt{Hello\textvisiblespace\textvisiblespace world} as \texttt{(Hello)(\textvisiblespace)(\textvisiblespace world)}
+    \item \texttt{My\textvisiblespace password\textvisiblespace is\textvisiblespace Napoli1926} as \texttt{(My)(\textvisiblespace password)(\textvisiblespace is)(\textvisiblespace Napoli)(1926)}
+\end{itemize}
+
+\noindent
+After pre-tokenization, we UTF-8 encode each chunk and run BPE. During \textit{encoding}, we apply the same pre-tokenization split first\footnote{Otherwise, we may apply cross-chunk merges, which is not allowed during BPE training, resulting in a wrong encoding.} and encode each chunk independently before concatenating the token IDs, while \textit{decoding} remains completely unchanged.
+
+\section{Language Modeling}\label{sec:language-modeling}
+\textit{Language modeling is the task of assigning a probability to sentences in a language. Besides that, a language model also assigns a probability to a given word (or sequence of words) to follow a sequence of words.}\cite{goldberg2017}
+
+In other words, given the sentence \textit{The dog is barking}, a language model can provide the probability of seeing the word \textit{barking} after the sequence \textit{The dog is}, as well as the probability of seeing the whole sentence.
+While the second task might seem harder, it is as hard as the first one, as it requires the same amount of information.
+
+Formally, given a sequence of words $w_{1:n}$, we want to estimate its probability:
+$$
+\Pr(w_{1:n}) = \Pr(w_{1})\Pr(w_{2}|w_{1})\dots \Pr(w_{n}|w_{1:n-1})
+$$
+At this point, according to Bayes' Theorem, we observe that:
+\[
+    \Pr(w_{n}|w_{1:n-1}) = \frac{\Pr(w_{1:n-1}|w_n)\Pr(w_{n})}{\Pr(w_{1:n-1})}
+\]
+which shows that calculating \(\Pr(w_{n}|w_{1:n-1})\) requires calculating \(\Pr(w_{1:n-1})\) as well as \(\Pr(w_{1:n-1}| w_n)\) and the prior \(\Pr(w_n)\), showing that the task of assigning a probability to a word given \(n-1\) preceding words is as hard as assigning a probability to the whole sentence of length \(n\).
+
+Back when models could not bear long conditioning windows, researchers adopted the \(k\)-th order Markov assumption, which states that the next word depends only on the past \(k\) words and not also on the ones before. Formally,
+\[
+\Pr(w_{i}|w_{1:i-1}) = \Pr(w_{i}|w_{i-k:i-1})
+\]
+With this assumption, the probability of the sentence becomes
+\[
+\Pr(w_{1:n}) = \prod_{i=1}^{n}\Pr(w_{i}|w_{i-k:i-1})
+\]
+with $\set{w_{-k}, w_{-k+1},\dots, w_{0}}$ being special padding symbols.
+
+\subsection{Perplexity}
+As we will frequently addressing performance of language models when comparing different architectures, it is necessary to introduce a common metric to allow fair comparison between them.
+Even though language models are typically evaluated on downstream tasks, they can be evaluated on their pure ability of assigning probabilities.
+The most famous pure metric is \keyword{perplexity} and measures how much the language model is confident on assigning probabilities, \textit{on a specific corpus}.\footnote{Perplexity is corpus-specific: using perplexity to compare two language models only makes sense if the test corpus is the same.}
+Its formal definition is
+\[
+2^{-\frac{1}{n}\sum_{i=1}^{n}\log LM(w_{i}|w_{1:i-1})}
+\]
+Good language models will assign high probabilities to the sentences, obtaining a low perplexity score.
+
+\subsection{Ngram models}
+Traditional language models estimate a sentence probability with a statistical, ngram approach considering the \((n-1)\)-th Markov assumption.
+Given a sentence \(w_1,\ldots,w_m\), the \(i\)-th word probability \(\Pr(w_{i}\mid w_{i-n:i-1})\) given the preceding \(n-1\)gram is estimated\footnote{This is a maximum likelihood estimation (MLE).} as
+\[
+\hat{p}(w_{i}|w_{i-n+1:i-1}) = \frac{\#(w_{i-n+1:i})}{\#(w_{i-n+1:i-1})}
+\]
+where \(\#(w_{i-n+1:i})\) is the number of occurrences of the ngram \(w_{i-n+1:i}\) containing the examined word \(w_i\) and its preceding \(n-1\) words and \(\#(w_{i-n+1:i-1})\) is the number of occurrences of the \(n-1\) words preceding \(w_i\).
+This fraction is a real probability: the sum of the counts of all possible ngrams obtained by concatenating a word to \(w_{i-n+1:i-1}\), divided by the number of occurrences of \(w_{i-n+1:i-1}\), always equals \(1\).
+
+During the training phase\footnote{We say training the phase when we build the model, regardless of neural networks and gradients being involved.}, we count all occurrences of ngrams and \(n-1\)grams and put these counts into some data structure.
+Then, during inference, we simply retrieve the counts from the data structure and calculate the fraction.
+
+Higher values of \(n\) will yield more powerful models, at the cost of an exponential explosion, also known as \textit{curse of dimensionality}, of the vocabulary \(V\). In fact, the number of ngrams is \(|V|^n\), making this approach hardly scalable. In fact, ngrams typically stop at 5-grams.
+
+Beyond the curse of dimensionality, ngrams models suffer at least from two other problems.
+The first one is that most of the possible ngrams are nearly impossible to appear in a text and others are just rare. In either case, the described model would assign a zero probability to an ngram that was not seen during training, causing the entire sentence to have zero probability.
+To solve this, we can smooth the ngram histogram by assigning each ngram a base count \(\alpha\).
+Another approach is backoff: if an \(n\)-gram has a zero count, the model falls back to the \((n-1)\)-gram obtained by dropping the earliest word, applying a normalization weight so the distribution remains valid.
+
+The second one is that ngrams language models lack generalization: having observed \textit{black cat} and \textit{white cat} does not impact in any way the probability of \textit{orange cat} if it was never seen during training.
+
+Although ngram models appear very limited, their contribution to natural language processing has been crucial to advancing tasks such as speech recognition, optical character recognition (OCR), and statistical machine translation.
+
+\subsection{Neural Language Models}
+Neural language models do not suffer from curse of dimensionality, since they base the probability estimation not on counts but on statistical patterns learnt during training, and show very good generalization capabilities.
+Such models take an input text, encode it with embeddings and then let it flow through the network, calculating a probability distribution over the entire vocabulary \(V\) by means of Softmax, which is a non-negligible cost that depends on the vocabulary size and that we will later address.
+The first neural models were straight feed-forward networks which could bear a fixed context length.
+Then, recurrent neural networks (RRNs) were proposed: these models allowed unlimited conditioning by elaborating one word at time. While RRNs are really elegant and their performance are much better compared to previous models, their sequential computation is one of the main factors that opened the doors to Transformer-based language models, trainable efficiently with massively parallel hardware.
+
+\subsection{Generative models}
+Once we have trained a language model, we can generate new sentences by iteratively picking a new word \(w_i\) based on the previously generated ones, leveraging its capabilities of calculating \(\Pr(w_i\mid w_{1:i-1})\).
+This mechanism is the one of \keyword{auto-regressive} models, since they generate words (by performing \textit{regression} on the probability distribution) depending on words that they (\textit{auto-}) previously generated.
+
+One should try generating some sentences with an ngram model to experience how crazy they can be: while showing decent performance in language modeling, ngram models have shown to be really bad at generation due to their poor generalization and limited conditioning window.
+In contrast, neural models create much more plausible results.
+
+Different ways of picking the next word define different approaches.
+
+\paragraph{Greedy Decoding}
+The easiest approach is just choosing the most probable word given the context. This is called \keyword{greedy decoding} since it is a greedy criterion.
+However, language modeling does not show an optimal structure: choosing every step the most probable word will not produce the most probable sentence.
+
+Greedy decoding is very popular in empirical studies since it allows reproducibility by making the language model deterministic.
+
+\paragraph{Exhaustive Search}
+To generate the most probable sentence, one should generate all possible sentences by picking each time every possible word.
+Given a dictionary \(V\), the number of sentences of length \(m\) are \(|V|^m\). This exhaustive search yields the most probable sentence, but it's clearly unfeasible.
+
+\paragraph{Beam Search}
+We can \q{simulate} an exhaustive search by exploring only the most promising paths. Instead of keeping track of all possible sentences, we retain, at each step of generation, only the \(b\) most probable sentences, called hypotheses.
+
+Suppose we currently have \(b\) hypotheses of size \(m\). For each of these sentences, generate all possible sentences of length \(m+1\) obtained by adding every possible word to \(b\) sentences.
+Then, keep only the \(b\) most probable ones.
+
+This approach is called \keyword{beam search} and \(b\) is called beam size. While feasible, this approach is still very expensive.
+
+\paragraph{Sampling}
+Studies have shown that humans usually do not choose the next probable word, both when talking and when writing, making a human sentence not the most probable one.
+Moreover, we should note that the most probable sentence is usually the less informative one, making language diversity a desired characteristic of a language model, while keeping the sentence probabilities reasonably high to prevent nonsense outputs.
+Many techniques arise from this insight: some of them select a subset of words to sample from, while others stretch directly the underlying distribution. These techniques, while presented independently, are often combined in more complex pipelines.
+
+One technique is \keyword{top-k sampling}: to provide diversity to the sentence while keeping it probable, this method samples the next word from the \(k\) most probable words given the context.
+
+Another approach called \keyword{nucleus sampling} samples the next word from a minimal set\footnote{A minimal set is a set that satisfies a property with the least possible elements.}, called \textit{nucleus},having probability mass \(p\). The nucleus is obtained by sorting the words in decreasing order of probability and selecting the most probable word until mass \(p\) is reached.
+
+Rather than creating a subset to sample from, we can reshape the underlying distribution according to our needs by introducing a parameter \(T\), called \keyword{temperature}, in the Softmax definition:
+\[
+y_i = \frac{\exp(a_i / T)}{\sum_{j}\exp(a_j / T)}.
+\]
+When \(T=0\), all the probability mass is concentrated in the most probable token, resulting in greedy selection.
+When \(T=1\), the distribution remains unaltered.
+When \(T\) approaches \(\infty\), the distribution becomes uniform.
+By choosing a value in \((0,1)\), the probability is concentrated towards the higher values.
+
+Instead of keeping a fixed number of tokens (top-k) or a fixed cumulative probability mass (nucleus sampling), the \keyword{min-p} technique sets a dynamic floor (where the tunable parameter is \(p_{\min}\)):
+\[
+p_{\text{threshold}} = p_{\min} \cdot p_{\max}.
+\]
+Any token with a probability lower than \(p_{\text{threshold}}\) is discarded, and the remaining probabilities are re-normalized so they sum to \(1\).
+The threshold adapts dynamically to the model confidence and drops distribution tails both when the model is confident and uncertain, making this technique very flexible and robust.
+\begin{example}{}
+    Suppose \(p_{\min}=0.1\):
+    \begin{itemize}
+        \item If \(p_{\max}=0.9\) (high confidence), all words that are less probable than \(0.09\) will be discarded.
+        \item If \(p_{\max}=0.1\) (low confidence), all words that are less probable than \(0.01\) will be discarded.
+    \end{itemize}
+    In both cases, words belonging to tails will be discarded.
+\end{example}
+

@@ -9,6 +9,7 @@
 % You can add any custom packages or commands specific to this document here
 
 \usepackage{booktabs}
+\usetikzlibrary{arrows.meta, fit, backgrounds}
 
 \setabstracttitle{Purpose of the Document}
 
@@ -53,7 +54,9 @@
 \maketitlepage{}
 \whitepage{}
 
-\input{_chapters/0_intro.tex}
+\input{_chapters/00_abstract}
+\whitepage{}
+\input{_chapters/01_introduction}
 \whitepage{}
 
 \newgeometry{top=2cm}
@@ -65,14 +68,9 @@
 \pagenumbering{arabic}
 \setcounter{page}{1}
 
-\input{_chapters/1_nlp}
-\input{_chapters/2_features}
-\input{_chapters/3_case_studies}
-\input{_chapters/4_inputs}
-\input{_chapters/5_language_modeling}
-\input{_chapters/6_pretrained_word_representations}
-\input{_chapters/7_rnn}
-\input{_chapters/8_transformers}
+\input{_chapters/1_foundations}
+\input{_chapters/OLD_rnn}
+\input{_chapters/OLD_transformers}
 
 \whitepage{}
 \printbibliography
