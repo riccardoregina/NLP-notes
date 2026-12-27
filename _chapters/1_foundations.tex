@@ -696,3 +696,651 @@ The threshold adapts dynamically to the model confidence and drops distribution 
     In both cases, words belonging to tails will be discarded.
 \end{example}
 
+\section{Recurrent Neural Networks}
+The main problem of vanilla feed-forward neural networks is that they disregard feature order, treating each input token as indipendent.
+
+This is not desirable since the sentences \textit{The dinner was good, not bad at all} and \textit{The dinner was bad, not good at all} share all words but have opposite meaning.
+
+Recurrent Neural Networks (RNNs) allow input texts of arbitrary length and unlimited conditioning\footnote{This means that models based on RNNs do not need the \(k\)-th Markov assumption.} by compressing at each step the previously seen information inside a state object.
+Then, these state objects are sent to a larger network to solve the downstream task, making RNNs \textit{preprocessing modules}.
+
+\subsection{Abstract Formalization}
+Let \(x_{i:j}\) be the sequence of tokens \(x_{i},\dots,x_{j} \in \mathbb{R}^{d_{in}}\). From the outside, an RNN module takes an input sequence \(x_{1:n}\) and returns a single output vector \(y_{n}\in \mathbb{R}^{d_{out}}\):
+\[
+y_{n}=\text{RNN}(x_{1:n})
+\]
+The output vector \(y_n\) is the last of a sequence of output vectors \(y_{1:n}\) where the output vector \(y_i\) is obtained by evaluating the input subsequence \(x_{1:i}\).
+We denote with \(\text{RNN}^{*}\) the function returning the sequence of output vectors \(y_{1:n}\):
+\[
+\begin{aligned}
+y_{1:n}&=\text{RNN}^{*}(x_{1:n}) \\
+y_{i}&=\text{RNN}(x_{1:i})
+\end{aligned}
+\]
+More precisely, at each step, the RNN takes a new input vector \(x_{i}\) and a state vector \(s_{i-1}\), that contains information about the previous elaborations, and returns a new state vector \(s_{i}\) by means of a function \(R\). Then, the state vector \(s_{i}\) is mapped to an output vector \(y_{i}\) using a simple deterministic function \(O\):
+\[
+\begin{aligned}
+\text{RNN}^{*}(x_{1:n};s_{0})&=y_{1:n} \\
+y_{i}&=O(s_{i}) \\
+s_{i}&=R(s_{i-1};x_{i})
+\end{aligned}
+\]
+with \(x_{i}\in \mathbb{R}^{d_{in}}\), \(y_{i} \in \mathbb{R}^{d_{out}}\), \(s_{i}\in \mathbb{R}^{f(d_{out})}\).
+The functions \(O\), \(R\) are deterministic but their behavior is modified through the network parameters \(\theta\), which are updated during training.
+Figure~\ref{fig:rnn_dag} shows the unrolling of this recursion into a directed acyclic graph (DAG).
+
+\begin{figure}
+    \label{fig:rnn_dag}
+\centering
+    \caption{The directed acyclic graph (DAG) of an abstract RNN computation trough time. While it happens in several sequential steps, this is a single elaboration of the input sequence \(x_{1:n}\). Each unit that takes the last state vector and the current input token and yields the next state vector and the output vector is called a \keyword{cell}.}
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=1.4cm and 1.6cm,
+    every node/.style={font=\small},
+    state/.style={circle, draw=black, fill=blue!10, minimum size=0.95cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.75cm},
+    dots/.style={font=\Large},
+    fwd/.style={->, thick, draw=black},
+]
+
+    % --- Time step t = 0 ---
+    \node[state] (s0) {$s_0$};
+
+    % --- Time step t = 1 ---
+    \node[state, right=of s0] (s1) {$s_1$};
+    \node[io, below=of s1] (x1) {$x_1$};
+    \node[io, above=of s1] (y1) {$y_1$};
+
+    % --- Time step t = 2 ---
+    \node[state, right=of s1] (s2) {$s_2$};
+    \node[io, below=of s2] (x2) {$x_2$};
+    \node[io, above=of s2] (y2) {$y_2$};
+
+    % --- Ellipsis ---
+    \node[dots, right=1.1cm of s2] (dots) {$\cdots$};
+
+    % --- Time step t = n ---
+    \node[state, right=1.1cm of dots] (sn) {$s_n$};
+    \node[io, below=of sn] (xn) {$x_n$};
+    \node[io, above=of sn] (yn) {$y_n$};
+
+    % --- Forward Pass Edges ---
+    \draw[fwd] (s0) -- node[above] {$R$} (s1);
+    \draw[fwd] (s1) -- node[above] {$R$} (s2);
+    \draw[fwd] (s2) -- (dots);
+    \draw[fwd] (dots) -- (sn);
+
+    \draw[fwd] (x1) -- (s1);
+    \draw[fwd] (x2) -- (s2);
+    \draw[fwd] (xn) -- (sn);
+
+    \draw[fwd] (s1) -- node[left] {$O$} (y1);
+    \draw[fwd] (s2) -- node[left] {$O$} (y2);
+    \draw[fwd] (sn) -- node[left] {$O$} (yn);
+
+\end{tikzpicture}
+\end{figure}
+
+Since RNNs are typically modules inside a larger network, the training loss function depends on the downstream task. Concerning backpropagation for RNNs, for a finite input sequence \(x_{1:n}\), we can traverse the previous DAG backward as shown in Figure~\ref{fig:rnn_bptt}.
+
+\begin{figure}
+    \label{fig:rnn_bptt}
+\centering
+    \caption{The backpropagation through time (BPTT) of an abstract RNN elaboration of a finite input sequence \(x_{1:n}\). Here, we assume that the loss function is the sum of \(n\) separate local loss values \(L_1,\ldots, L_n\), each depending on a single output vector.
+    This is the typical loss pattern for RNN transducers, but this is not true for different usages of RNNs. What is always true across RNNs usage patterns is that the network parameters remain unaltered across different time steps of the same sequential elaboration of the input sequence.}
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=1.4cm and 1.6cm,
+    every node/.style={font=\small},
+    state/.style={circle, draw=black, fill=blue!10, minimum size=0.95cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.75cm},
+    loss/.style={rectangle, draw=black, fill=red!10, rounded corners=2pt, minimum size=0.75cm},
+    dots/.style={font=\Large},
+    fwd/.style={->, thick, draw=black},
+    bwd/.style={->, dashed, thick, draw=red!80!black},
+]
+
+    % --- Time step t = 0 ---
+    \node[state] (s0) {$s_0$};
+
+    % --- Time step t = 1 ---
+    \node[state, right=of s0] (s1) {$s_1$};
+    \node[io, below=of s1] (x1) {$x_1$};
+    \node[io, above=of s1] (y1) {$y_1$};
+    \node[loss, above=0.9cm of y1] (L1) {$L_1$};
+
+    % --- Time step t = 2 ---
+    \node[state, right=of s1] (s2) {$s_2$};
+    \node[io, below=of s2] (x2) {$x_2$};
+    \node[io, above=of s2] (y2) {$y_2$};
+    \node[loss, above=0.9cm of y2] (L2) {$L_2$};
+
+    % --- Ellipsis ---
+    \node[dots, right=1.1cm of s2] (dots) {$\cdots$};
+
+    % --- Time step t = n ---
+    \node[state, right=1.1cm of dots] (sn) {$s_n$};
+    \node[io, below=of sn] (xn) {$x_n$};
+    \node[io, above=of sn] (yn) {$y_n$};
+    \node[loss, above=0.9cm of yn] (Ln) {$L_n$};
+
+    % --- Forward Pass Edges ---
+    \draw[fwd] (s0) -- node[above] {$R$} (s1);
+    \draw[fwd] (s1) -- node[above] {$R$} (s2);
+    \draw[fwd] (s2) -- (dots);
+    \draw[fwd] (dots) -- (sn);
+
+    \draw[fwd] (x1) -- (s1);
+    \draw[fwd] (x2) -- (s2);
+    \draw[fwd] (xn) -- (sn);
+
+    \draw[fwd] (s1) -- node[left] {$O$} (y1);
+    \draw[fwd] (s2) -- node[left] {$O$} (y2);
+    \draw[fwd] (sn) -- node[left] {$O$} (yn);
+
+    \draw[fwd] (y1) -- (L1);
+    \draw[fwd] (y2) -- (L2);
+    \draw[fwd] (yn) -- (Ln);
+
+    % --- Backward Pass (BPTT) Edges ---
+    % Temporal gradients
+    \draw[bwd] (sn) to[bend left=25] node[below] {$\frac{\partial s_n}{\partial s_{n-1}}$} (dots);
+    \draw[bwd] (dots) to[bend left=25] (s2);
+    \draw[bwd] (s2) to[bend left=25] node[below] {$\frac{\partial s_2}{\partial s_1}$} (s1);
+    \draw[bwd] (s1) to[bend left=25] node[below] {$\frac{\partial s_1}{\partial s_0}$} (s0);
+
+    % Output / Loss gradients
+    \draw[bwd] (L1) to[bend left=20] (y1);
+    \draw[bwd] (y1) to[bend left=20] (s1);
+    \draw[bwd] (L2) to[bend left=20] (y2);
+    \draw[bwd] (y2) to[bend left=20] (s2);
+    \draw[bwd] (Ln) to[bend left=20] (yn);
+    \draw[bwd] (yn) to[bend left=20] (sn);
+
+\end{tikzpicture}
+\end{figure}
+
+\subsection{RNNs Usage Patterns}
+An RNN produces one output vector at time, and we could want to consider the full output sequence \(y_{1:n}\) or just the last output \(y_{n}\) depending on the downstream task.
+This makes RNNs very flexible modules that can be used for different roles inside a greater neural network.
+
+\paragraph{Encoder}
+The last output vector \(y_n\) is conditioned by the whole input sequence. Hence, it can be trained to be an encoding of \(x_{1:n}\).
+In this case, the loss function depends only on \(y_n\).
+
+\paragraph{Transducer (Language Model)}
+We can treat the RNN as a transducer, producing an output \(y_{i}=\hat{t}_{i}\) for each input \(x_{i}\) it reads in. In this way, we can compute a local loss signal \(L_{\text{local}}(\hat{t}_{i}, t_{i})\) for each of the outputs \(\hat{t}_{i}\) based on a true label \(t_{i}\). The loss for the unrolled sequence will then be
+\[
+L(\hat{t}_{1:n}, t_{1:n})=\sum_{i=1}^{n}L_{\text{local}}(\hat{t}_{i}, t_{i})
+\]
+or using another combination of the local losses such as average or weighted average.
+
+We can naturally use an RNN transducer as a language model by training each \(y_i\) to be the probability distribution estimate \(\hat{p}(x_{i+1}\mid x_{1:i})\) of the next token \(x_{i+1}\) given the whole left context and comparing it with the target distribution \(p\).
+RNN-based language models provide vastly better perplexities than traditional language models.
+
+Figure~\ref{fig:rnn_generator} shows the computational DAG of an auto-regressive RNN generator model.
+
+\begin{figure}
+\label{fig:rnn_generator}
+\centering
+\caption{An RNN transducer used as generator. Each output vector the conditioned probability distribution of the next token over the token vocabulary. A token is sampled as the next word and fed into the network as the following input token.}
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=1.4cm and 1.6cm,
+    every node/.style={font=\small},
+    state/.style={circle, draw=black, fill=blue!10, minimum size=0.95cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.75cm},
+    dots/.style={font=\Large},
+    fwd/.style={->, thick, draw=black},
+    sample/.style={->, dashed, thick, draw=black}
+]
+
+    % --- Time step t = 0 ---
+    \node[state] (s0) {$s_0$};
+
+    % --- Time step t = 1 ---
+    \node[state, right=of s0] (s1) {$s_1$};
+    \node[io, below=of s1] (x1) {$x_1$};
+    \node[io, above=of s1] (p2) {$\hat{p}(x_2 \mid x_1)$};
+
+    % --- Time step t = 2 ---
+    \node[state, right=of s1] (s2) {$s_2$};
+    \node[io, below=of s2] (x2) {$x_2$};
+    \node[io, above=of s2] (p3) {$\hat{p}(x_3 \mid x_1, x_2)$};
+
+    % --- Ellipsis (next step) ---
+    \node[dots, right=1.1cm of s2] (dots) {$\cdots$};
+
+    % --- Forward Pass Edges ---
+    \draw[fwd] (s0) -- node[above] {$R$} (s1);
+    \draw[fwd] (s1) -- node[above] {$R$} (s2);
+    \draw[fwd] (s2) -- (dots);
+
+    \draw[fwd] (x1) -- (s1);
+    \draw[fwd] (x2) -- (s2);
+
+    \draw[fwd] (s1) -- node[right] {$O$} (p2);
+    \draw[fwd] (s2) -- node[right] {$O$} (p3);
+
+    % --- Sampling Feedback Loops ---
+    % Inner loop: sample x_2 -> feeds into x_2
+    \coordinate (loop2) at ([xshift=-2.0cm, yshift=-0.2cm]s0.west);
+    \draw[sample] (p2.north)
+        to[out=135, in=90, looseness=1.1] (loop2)
+        to[out=-90, in=215, looseness=1.05] node[below=4pt, pos=0.62] {sample $x_2$} (x2.south west);
+
+    % Outer loop: sample x_3 -> feeds into next input (under dots)
+    \coordinate (loop3) at ([xshift=-3.1cm, yshift=-0.2cm]s0.west);
+    \draw[sample] (p3.north)
+        to[out=125, in=90, looseness=1.15] (loop3)
+        to[out=-90, in=235, looseness=1.05] node[below=4pt, pos=0.68] {sample $x_3$} ([yshift=-2.4cm]dots.south);
+\end{tikzpicture}
+\end{figure}
+
+\subsection{Bi-directional RNNs (biRNNs)}
+A bi-directional RNN allows unlimited conditioning in both left-to-right and right-to-left directions by using two RNNs simultaneously: a forward \(\text{RNN}(R^f, O^f)\) that is fed with the forward word sequence \(x_{1:n}\) and a backward \(\text{RNN}(R^b, O^b)\) that is fed with the reversed sequence \(x_{n:1}\).
+At each step \(i\), the two RNNs maintain, respectively, a forward state \(s^f_{i}\) and a backward state \(s^{b}_{i}\) and calculate, respectively, \(y^f_{i}=O^f(s^f_{i})\) and \(y^b_{i}=O^b(s^b_{i})\), that are concatenated to form the output of the bidirectional RNN \(\text{biRNN}\).
+Formally,
+\[
+\begin{aligned}
+y_{i}&=[y^f_{i};y^b_{i}] \\
+y^f_{i}=O^f&(s^f_{i}),\:y^b_{i}=O^b(s^b_{i}) \\
+s_{i}^f=R^f(s^f_{i-1};x_{i}&),\:s_{i}^b=R^b(s^b_{i-1};x_{n+1-i})
+\end{aligned}
+\]
+Figure~\ref{fig:birnn_dag} shows the directed acyclic graph of a bidirectional RNN representing the evaluation of an input sequence \(x_{1:n}\).
+
+\begin{figure}
+\centering
+    \caption{The directed acyclic graph (DAG) of a bidirectional RNN computation through time. Each output vector \(y_i\) is obtained by concatenating the forward ($s_i^f$) and backward ($s_i^b$) states. Arcs of the backward RNN are drawn in green to enhance readability.}
+\label{fig:birnn_dag}
+\begin{tikzpicture}[
+    >=Stealth,
+    every node/.style={font=\small},
+    fstate/.style={circle, draw=black, fill=blue!10, minimum size=1.15cm, thick},
+    bstate/.style={circle, draw=black, fill=green!10, minimum size=1.15cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.75cm},
+    concat/.style={rectangle, draw=black, fill=yellow!15, rounded corners=5pt, thick, minimum width=1.7cm, minimum height=0.6cm, inner sep=1pt, font=\footnotesize},
+    dots/.style={font=\Large},
+    fwd/.style={->, thick, draw=black},
+    bwd/.style={->, thick, draw=green!40!black}
+]
+
+    % --- Stagger offset (spacing between vertical arrows & circles) ---
+    \def\dx{0.65}
+
+    % --- Column x-coordinates ---
+    \coordinate (col1) at (0, 0);
+    \coordinate (col2) at (3.8, 0);
+    \coordinate (cold) at (6.2, 0);
+    \coordinate (coln) at (8.6, 0);
+
+    % --- Build Nodes for t = 1, 2, n ---
+    \foreach \i/\flbl/\blbl in {1/1/n, 2/2/n-1, n/n/1} {
+        % Inputs & Outputs centered on the column
+        \node[io]     (x\i) at ($(col\i)+(0, -1.7)$) {$x_{\i}$};
+        \node[concat] (c\i) at ($(col\i)+(0,  4.0)$) {concat};
+        \node[io]     (y\i) at ($(col\i)+(0,  5.1)$) {$y_{\i}$};
+
+        % Staggered circular states: forward shifted left, backward shifted right
+        \node[fstate] (f\i) at ($(col\i)+(-\dx, 0.0)$) {$s_{\flbl}^f$};
+        \node[bstate] (b\i) at ($(col\i)+( \dx, 2.0)$) {$s_{\blbl}^b$};
+    }
+
+    % --- Ellipsis ---
+    \node[dots] (fdots) at ($(cold)+(0, 0.0)$) {$\cdots$};
+    \node[dots] (bdots) at ($(cold)+(0, 2.0)$) {$\cdots$};
+
+    % --- Initial States (External) ---
+    \node[fstate] (fs0) at ($(f1.west)+(-1.6, 0)$) {$s_0^f$};
+    \node[bstate] (bs0) at ($(bn.east)+( 1.6, 0)$) {$s_0^b$};
+
+    % --- Horizontal Recurrent Arrows (labels shifted into open space) ---
+    \draw[fwd] (fs0.east) -- node[above] {$R^f$} (f1.west);
+    \draw[fwd] (f1.east)  -- node[above, pos=0.68] {$R^f$} (f2.west);
+    \draw[fwd] (f2.east)  -- node[above, pos=0.72] {$R^f$} (fdots.west);
+    \draw[fwd] (fdots.east) -- node[above, pos=0.50] {$R^f$} (fn.west);
+
+    \draw[bwd] (bs0.west) -- node[above] {$R^b$} (bn.east);
+    \draw[bwd] (bn.west)  -- node[above, pos=0.68] {$R^b$} (bdots.east);
+    \draw[bwd] (bdots.west) -- node[above, pos=0.45] {$R^b$} (b2.east);
+    \draw[bwd] (b2.west)  -- node[above, pos=0.68] {$R^b$} (b1.east);
+
+    % --- Vertical Arrows (with seamless hops where they cross horizontal lines) ---
+    % Helper radius for hops
+    \def\hr{0.15}
+
+    % 1. x_i -> forward state (always straight up, never crosses)
+    \foreach \i in {1, 2, n} {
+        \draw[fwd] (x\i.west) -| (f\i.south);
+    }
+
+    % 2. x_i -> backward state (green)
+    %    Crosses forward horizontal line at t = 1, 2 -> draw with hop
+    \foreach \i in {1, 2} {
+        \path let \p1 = (b\i.south), \p2 = (f\i.center) in coordinate (hop_f\i) at (\x1, \y2);
+        \draw[bwd] (x\i.east) -| ($(hop_f\i)+(0,-\hr)$)
+            arc[start angle=-90, end angle=90, radius=\hr]
+            -- (b\i.south);
+    }
+    %    At t = n -> no horizontal line to cross, straight arrow
+    \draw[bwd] (xn.east) -| (bn.south);
+
+    % 3. forward state -> concat (black, labeled O^f)
+    %    At t = 1 -> no horizontal line to cross, straight arrow
+    \draw[fwd] (f1.north) -- node[left, pos=0.72] {$O^f$} (f1.north |- c1.south);
+    %    Crosses backward horizontal line at t = 2, n -> draw with hop
+    \foreach \i in {2, n} {
+        \path let \p1 = (f\i.north), \p2 = (b\i.center) in coordinate (hop_b\i) at (\x1, \y2);
+        \draw[fwd] (f\i.north) -- ($(hop_b\i)+(0,-\hr)$)
+            arc[start angle=-90, end angle=90, radius=\hr]
+            -- node[left, pos=0.45] {$O^f$} (f\i.north |- c\i.south);
+    }
+
+    % 4. backward state -> concat (green, labeled O^b, never crosses)
+    % 5. concat -> y_i (black, straight up)
+    \foreach \i in {1, 2, n} {
+        \draw[bwd] (b\i.north) -- node[right, pos=0.45] {$O^b$} (b\i.north |- c\i.south);
+        \draw[fwd] (c\i.north) -- (y\i.south);
+    }
+
+\end{tikzpicture}
+\end{figure}
+
+\subsection{Stacked RNNs}
+Language is hierarchical: characters (or tokens) make words, words make phrases, phrases make sentences, and sentences make paragraphs.
+Stacking RNNs (or biRNNs) vertically, so that the RNN at layer \(i\) is fed with the output of the RNN at layer \(i-1\), allows the overall module to elaborate low level features at the first levels and high level ones at the higher levels.
+In fact, deep RNNs show greater understanding of the input text than shallower modules.
+Figure~\ref{fig:stacked_rnn_dag} shows the directed acyclic graph of a stacked RNN representing the evaluation of an input sequence \(x_{1:n}\).
+
+\begin{figure}
+    \label{fig:stacked_rnn_dag}
+    \centering
+    \caption{The directed acyclic graph (DAG) of a 2-layer stacked RNN over the input sequence $x_{1:n}$. The output $y_t^{(1)}$ of Layer~1 at each time step is fed as the input to Layer~2.}
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=1.1cm and 1.6cm,
+    every node/.style={font=\small},
+    state/.style={circle, draw=black, fill=blue!10, minimum size=1.0cm, thick},
+    state2/.style={circle, draw=black, fill=blue!20, minimum size=1.0cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.75cm},
+    dots/.style={font=\Large},
+    fwd/.style={->, thick, draw=black},
+    lbl/.style={font=\small\bfseries, text=black!80},
+]
+
+    % ================= LAYER 1 =================
+    % --- Time step t = 0 ---
+    \node[state] (s0_1) {$s_0^{(1)}$};
+    \node[lbl, left=0.8cm of s0_1] {Layer 1};
+
+    % --- Time step t = 1 ---
+    \node[state, right=of s0_1] (s1_1) {$s_1^{(1)}$};
+    \node[io, below=of s1_1] (x1) {$x_1$};
+    \node[io, above=of s1_1] (y1_1) {$y_1^{(1)}$};
+
+    % --- Time step t = 2 ---
+    \node[state, right=of s1_1] (s2_1) {$s_2^{(1)}$};
+    \node[io, below=of s2_1] (x2) {$x_2$};
+    \node[io, above=of s2_1] (y2_1) {$y_2^{(1)}$};
+
+    % --- Ellipsis ---
+    \node[dots, right=1.1cm of s2_1] (dots_1) {$\cdots$};
+
+    % --- Time step t = n ---
+    \node[state, right=1.1cm of dots_1] (sn_1) {$s_n^{(1)}$};
+    \node[io, below=of sn_1] (xn) {$x_n$};
+    \node[io, above=of sn_1] (yn_1) {$y_n^{(1)}$};
+
+    % ================= LAYER 2 =================
+    % --- Time step t = 1 ---
+    \node[state2, above=of y1_1] (s1_2) {$s_1^{(2)}$};
+    \node[io, above=of s1_2] (y1_2) {$y_1^{(2)}$};
+
+    % --- Time step t = 0 ---
+    \node[state2, left=of s1_2] (s0_2) {$s_0^{(2)}$};
+    \node[lbl, left=0.8cm of s0_2] {Layer 2};
+
+    % --- Time step t = 2 ---
+    \node[state2, above=of y2_1] (s2_2) {$s_2^{(2)}$};
+    \node[io, above=of s2_2] (y2_2) {$y_2^{(2)}$};
+
+    % --- Ellipsis ---
+    \node[dots, right=1.1cm of s2_2] (dots_2) {$\cdots$};
+
+    % --- Time step t = n ---
+    \node[state2, above=of yn_1] (sn_2) {$s_n^{(2)}$};
+    \node[io, above=of sn_2] (yn_2) {$y_n^{(2)}$};
+
+    % ================= EDGES: LAYER 1 =================
+    \draw[fwd] (s0_1) -- node[above] {$R^{(1)}$} (s1_1);
+    \draw[fwd] (s1_1) -- node[above] {$R^{(1)}$} (s2_1);
+    \draw[fwd] (s2_1) -- (dots_1);
+    \draw[fwd] (dots_1) -- (sn_1);
+
+    \draw[fwd] (x1) -- (s1_1);
+    \draw[fwd] (x2) -- (s2_1);
+    \draw[fwd] (xn) -- (sn_1);
+
+    \draw[fwd] (s1_1) -- node[left] {$O^{(1)}$} (y1_1);
+    \draw[fwd] (s2_1) -- node[left] {$O^{(1)}$} (y2_1);
+    \draw[fwd] (sn_1) -- node[left] {$O^{(1)}$} (yn_1);
+
+    % ================= EDGES: LAYER 2 =================
+    \draw[fwd] (s0_2) -- node[above] {$R^{(2)}$} (s1_2);
+    \draw[fwd] (s1_2) -- node[above] {$R^{(2)}$} (s2_2);
+    \draw[fwd] (s2_2) -- (dots_2);
+    \draw[fwd] (dots_2) -- (sn_2);
+
+    \draw[fwd] (y1_1) -- (s1_2);
+    \draw[fwd] (y2_1) -- (s2_2);
+    \draw[fwd] (yn_1) -- (sn_2);
+
+    \draw[fwd] (s1_2) -- node[left] {$O^{(2)}$} (y1_2);
+    \draw[fwd] (s2_2) -- node[left] {$O^{(2)}$} (y2_2);
+    \draw[fwd] (sn_2) -- node[left] {$O^{(2)}$} (yn_2);
+
+\end{tikzpicture}
+\end{figure}
+
+\subsection{RNN Implementations}
+So far we have described the abstract RNN framework in detail without defining the \(R\) and \(O\) functions that actually drive the logic of RNNs.
+In this section, we will present some RNN implementations, from the very basic Simple-RNN to gated RNNs such as Long-Short-Term-Memory (LSTM).
+
+\paragraph{Simple-RNN}
+The Simple-RNN, also known as the Elman Network, from the name of its inventor\footnote{Jeffrey Locke Elman.}, implements the \(O\) function with identity and the \(R\) function with a simple learnable layer.
+More in detail, the concatenation of the previous state \(s_{i-1}\) and the new input token \(x_i\) is multiplied by a learnable weight matrix \(W\). This result is summed with a learnable bias term \(b\) and then fed into an activation function \(g\).
+Formally,
+\[
+\begin{aligned}
+s_{i}&=R(s_{i-1};x_{i})=g([s_{i-1};x_{i}]\cdot W + b) \\
+y_{i}&=O(s_{i})=s_{i}
+\end{aligned}
+\]
+
+\paragraph{Gated RNNs}
+At each step, a Simple-RNN overwrites the state vector \(s_i\) without limitations, potentially deleting information about the past on the occasion of a strong signal from the present (\(x_i\)).
+The idea behind gated RNNs is to add some filter to the state update mechanism so that useful information about the past gets retained.
+
+% Exploding gradients?
+
+% Simple-RNNs are difficult to train because of vanishing gradients: early input signals do not reach the final output because of the chain of products between \(x_{i}\) and \(W\). This is both a numerical limitation and a functional limitation: null gradients make it difficult to minimize the loss function and early signals that get lost in the process limit the conditioning window of the model.
+
+This filter is called \textit{gate} and its a vector \(g\in[0,1]\) that multiplies element-wise an input vector \(v\) --- this in input vector could be a state vector, an input token etc. --- so that when \(g_i=1\) the information \(v_i\) passes the gate unaltered and when \(g_i=0\) it is discarded.
+This can be formally described as:
+\[
+    v' = v \odot g
+\]
+where \(\odot\) is the element-wise product, also called \textit{Hadamaard product}\footnote{Jacques Salomon Hadamard.} or \textit{Schur product}\footnote{Issai Schur.}.
+
+Intermediate values in the \((0,1)\) range determine how much of the information is retained.
+
+Different usages of these gates define different gated architectures of RNNs.
+Of course, the behavior of gates is not static, but learned during training and depends on their goal.
+
+Long Short-Term Memory (LSTM) is the most famous example of gated architecture.
+It splits the state vector \(s_j\) in two halves, one (\(c_j\)) for long-term memory and one (\(h_j\)) for short-term memory.
+
+At each step \(j\), to derive the new long-term memory \(c_j\), a forget gate \(f\) and an input gate \(i\) filter, respectively, the information of \(c_{j-1}\), the past long-term memory, has to be forgotten and the information that has to be memorized from a combination \(z\) of both input token \(x_j\) and \(h_{j-1}\), the past short-term memory.
+Then, the new short-term memory \(h_j\) is obtained by filtering the the new long-term memory \(c_j\) with an output gate \(g\).
+Finally, the new state vector \(s_j\) and the output \(y_j\) are obtained by means of the \(R\) and \(S\) functions respectively.
+Figure~\ref{fig:lstm_cell} show the computational graph of an LSTM cell at time step \(j\), depicting how the input and the past memories flow through the gates to create the new state and output.
+
+\begin{figure}
+    \centering
+    \caption{The computational graph of an LSTM cell at time step \(j\), showing the weight matrices (\(W, U\)) and sigmoid (\(\sigma\)) activations feeding into the forget (\(f\)), input (\(i\)), and output (\(o\)) gates. Element-wise (Hadamard) products are represented implicitly by the signals passing through each gate.}
+    \label{fig:lstm_cell}
+\makebox[\textwidth][c]{\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    >=Stealth,
+    every node/.style={font=\small},
+    cstate/.style={circle, draw=black, fill=blue!10, minimum size=1.0cm, thick},
+    hstate/.style={circle, draw=black, fill=green!10, minimum size=1.0cm, thick},
+    io/.style={rectangle, draw=black, fill=gray!10, rounded corners=2pt, minimum size=0.8cm},
+    gate/.style={rectangle, draw=black, fill=orange!15, rounded corners=2pt, minimum width=0.9cm, minimum height=0.85cm, thick},
+    op/.style={circle, draw=black, fill=white, minimum size=0.65cm, inner sep=1pt, thick},
+    act/.style={rectangle, draw=black, fill=purple!10, rounded corners=3pt, minimum width=0.95cm, minimum height=0.58cm, thick, font=\footnotesize},
+    sig/.style={rectangle, draw=black, fill=cyan!10, rounded corners=3pt, minimum width=0.85cm, minimum height=0.55cm, thick, font=\footnotesize},
+    concat/.style={ellipse, draw=black, fill=yellow!15, thick, minimum width=1.4cm, minimum height=0.62cm, inner sep=1pt, font=\footnotesize},
+    arr/.style={->, thick, draw=black},
+    rail_h/.style={thick, draw=green!40!black},
+    rail_x/.style={thick, draw=black!75},
+    tap_h/.style={->, thick, draw=green!40!black},
+    tap_x/.style={->, thick, draw=black!75},
+    wlbl/.style={font=\scriptsize, inner sep=2pt}
+]
+
+    % --- Hop radius for clean circuit bridges ---
+    \def\hr{0.13}
+
+    % --- Row coordinates (generous vertical spacing) ---
+    \def\yTop{5.0}   % concat & s_j
+    \def\yMid{3.0}   % cell state highway c_{j-1} -> f -> + -> c_j -> tanh -> o -> h_j -> y_j
+    \def\ySig{1.4}   % sigma gates for f and o (and candidate row base)
+    \def\yLow{0.2}   % candidate path (+ -> tanh -> z -> i)
+    \def\yH{-1.5}    % h_{j-1} rail
+    \def\yX{-2.6}    % x_j rail
+
+    % --- Left Inputs ---
+    \node[cstate] (cm) at (0.0, \yMid) {$c_{j-1}$};
+    \node[hstate] (hm) at (0.0, \yH)   {$h_{j-1}$};
+    \node[io]     (xj) at (0.0, \yX)   {$x_j$};
+
+    % --- Main Cell-State Highway (middle row) ---
+    \node[gate]   (f)     at (2.4, \yMid) {$f$};
+    \node[op]     (add_c) at (8.2, \yMid) {$+$};
+    \node[cstate] (cj)    at (9.9, \yMid) {$c_j$};
+    \node[act]    (tanh2) at (11.7, \yMid) {$\tanh$};
+    \node[gate]   (o)     at (13.6, \yMid) {$o$};
+    \node[hstate] (hj)    at (15.4, \yMid) {$h_j$};
+    \node[io]     (yj)    at (17.1, \yMid) {$y_j$};
+
+    % --- Sigmoid blocks below f, i, and o ---
+    \node[sig] (sig_f) at (2.4, \ySig) {$\sigma$};
+    \node[sig] (sig_i) at (8.2, -0.45) {$\sigma$};
+    \node[sig] (sig_o) at (13.6, \ySig) {$\sigma$};
+
+    % --- Candidate & Input Gate Path (lower row) ---
+    \node[op, name path=add_z_path] (add_z) at (4.3, \yLow) {$+$};
+    \node[act]                      (tanh1) at (5.7, \yLow) {$\tanh$};
+    \node[cstate, minimum size=0.72cm] (z)  at (7.0, \yLow) {$z$};
+    \node[gate]                     (i)     at (8.2, \yLow + 0.85) {$i$};
+
+    % --- Top Output State ---
+    \node[concat] (cat) at (15.4, \yTop) {concat};
+    \node[io]     (sj)  at (17.1, \yTop) {$s_j$};
+
+    % --- Horizontal Input Rails (end exactly at the last junction dot) ---
+    \draw[rail_h] (hm.east) -- (13.35, \yH);
+    \draw[rail_x] (xj.east) -- (13.85, \yX);
+
+    % --- Main Cell-State Highway Arrows ---
+    \draw[arr] (cm)    -- (f);
+    \draw[arr] (f)     -- (add_c);
+    \draw[arr] (add_c) -- (cj);
+    \draw[arr] (cj)    -- (tanh2);
+    \draw[arr] (tanh2) -- (o);
+    \draw[arr] (o)     -- (hj);
+    \draw[arr] (hj)    -- (yj);
+
+    % --- Sigmoid -> Gate Arrows ---
+    \draw[arr] (sig_f.north) -- (f.south);
+    \draw[arr] (sig_i.north) -- (i.south);
+    \draw[arr] (sig_o.north) -- (o.south);
+
+    % --- Candidate Path Arrows (z -> i goes up then right) ---
+    \draw[arr] (add_z) -- (tanh1);
+    \draw[arr] (tanh1) -- (z);
+    \draw[arr] (z.north) |- (i.west);
+    \draw[arr] (i.north) -- (add_c.south);
+
+    % --- Top Concat & s_j Arrows ---
+    \draw[arr] (cj.north) |- (cat.west);
+    \draw[arr] (hj.north) -- (cat.south);
+    \draw[arr] (cat.east) -- (sj.west);
+
+    % --- Helper macro for tapping x_j straight up across the h_{j-1} rail with a seamless hop ---
+    % #1 = x-coordinate, #2 = target coordinate, #3 = weight label
+    \newcommand{\tapX}[3]{
+        \draw[tap_x] (#1, \yX) -- (#1, \yH-\hr)
+            arc[start angle=-90, end angle=90, radius=\hr]
+            -- node[wlbl, right, pos=0.65] {#3} (#2);
+    }
+
+    % --- Taps to Forget Gate Sigmoid (sig_f) ---
+    \draw[tap_h] (2.15, \yH) -- node[wlbl, left, pos=0.55] {$U^{(f)}$} (sig_f.south -| 2.15, 0);
+    \tapX{2.65}{sig_f.south -| 2.65, 0}{$W^{(f)}$}
+
+    % --- Taps to Candidate Addition Circle (add_z) using exact circle intersections ---
+    \path[name path=vert_hz] (4.12, \yH) -- (4.12, \yLow);
+    \path[name intersections={of=add_z_path and vert_hz, by=hit_hz}];
+    \draw[tap_h] (4.12, \yH) -- node[wlbl, left, pos=0.5] {$U^{(z)}$} (hit_hz);
+
+    \path[name path=vert_xz] (4.48, \yX) -- (4.48, \yLow);
+    \path[name intersections={of=add_z_path and vert_xz, by=hit_xz}];
+    \tapX{4.48}{hit_xz}{$W^{(z)}$}
+
+    % --- Taps to Input Gate Sigmoid (sig_i) ---
+    \draw[tap_h] (7.95, \yH) -- node[wlbl, left, pos=0.45] {$U^{(i)}$} (sig_i.south -| 7.95, 0);
+    \tapX{8.45}{sig_i.south -| 8.45, 0}{$W^{(i)}$}
+
+    % --- Taps to Output Gate Sigmoid (sig_o) ---
+    \draw[tap_h] (13.35, \yH) -- node[wlbl, left, pos=0.55] {$U^{(o)}$} (sig_o.south -| 13.35, 0);
+    \draw[tap_x] (13.85, \yX) -- node[wlbl, right, pos=0.72] {$W^{(o)}$} (sig_o.south -| 13.85, 0);
+
+    % --- Junction Dots on Rails ---
+    \foreach \x in {2.15, 4.12, 7.95, 13.35} {
+        \fill[green!40!black] (\x, \yH) circle (1.7pt);
+    }
+    \foreach \x in {2.65, 4.48, 8.45, 13.85} {
+        \fill[black!75] (\x, \yX) circle (1.7pt);
+    }
+
+\end{tikzpicture}%
+}}
+\end{figure}
+
+Formally,
+\[
+\begin{aligned}
+s_{j}&=R(s_{j-1}, x_{j})=[c_{j};h_{j}] \\
+y_{j}&=O(s_{j})=h_{j} \\
+c_{j}&=f \odot c_{j-1} + i \odot z \\
+h_{j}&=o \odot \tanh(c_{j}).
+\end{aligned}
+\]
+\noindent
+All input, forget and output gates and the \(z\) value are defined as learnable combinations of the input token \(x_j\) and the past short-term memory \(h_{j-1}\).
+Formally,
+\[
+\begin{aligned}
+    i&=\sigma(x_{j}W^{(i)} + h_{j-1}U^{(i)}) \\
+    f&=\sigma(x_{j}W^{(f)} + h_{j-1}U^{(f)}) \\
+    o&=\sigma(x_{j}W^{(o)} + h_{j-1}U^{(o)}) \\
+    z&=\tanh(x_{j}W^{(z)} + h_{j-1}U^{(z)}).
+\end{aligned}
+\]
+\subsubsection{From RNNs to Transformers}
+While theoretically very powerful, RNNs have shown to be very hard to train at scale because of their sequential nature. Because each step relies on the completion of the previous one, training cannot be parallelized across sequence length, creating a severe computational bottleneck on modern hardware.
+To overcome these limitations, the Transformer architecture eliminated recurrence entirely while keeping the self-attention mechanism that was first applied to RNNs and that will be introduced in the next section.
+
