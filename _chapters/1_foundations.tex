@@ -1,5 +1,7 @@
 \chapter{Foundations}\label{chap:foundations}
 This chapter introduces the foundational concepts required to understand modern natural language processing and generative language models. In Section~\ref{sec:text-representation} (Text Representation), we trace how raw text is transformed into numerical representations that machines can process—moving from classical count-based approaches such as Bag of Words and $n$-grams to dense word embeddings built via both distributional (co-occurrence and PPMI) and distributed (\textsc{Word2Vec} SGNS) methods—and examine how sub-word tokenization, specifically Byte-Pair Encoding (BPE), bridges the gap between characters and whole words. Section~\ref{sec:language-modeling} (Language Modeling) then builds on these representations to formalize the task of assigning probabilities to sequences of text, introducing perplexity as an evaluation metric, contrasting statistical $n$-gram models with neural language models, and surveying the main decoding strategies used for auto-regressive text generation, from greedy and beam search to modern sampling techniques.
+In Section~\ref{sec:rnns} (Recurrent Neural Networks), we introduce sequence modeling with recurrent architectures, presenting their abstract formalization, common usage patterns, extensions such as bi-directional (biRNNs) and stacked RNNs, and practical implementations.
+Finally, Section~\ref{sec:transformers} (Transformers) turn to the attention-based paradigm that underpins modern language models --- formalizing the attention mechanism and the attention head, scaling it to multi-head attention, analyzing its computational complexity, and reviewing standard Transformer usage patterns.
 
 \section{Text Representation}\label{sec:text-representation}
 In classic natural language processing, features were carefully crafted for each tasks, such as language identification, authorship attribution, parts-of-speech tagging, named entity recognition, word dependency and many more.
@@ -41,7 +43,7 @@ In this way, a text of length \(n\) would be represented by a sequence \(\langle
 
 But, how to represent words in a way that computers can understand? In other words, how can we represent words using numbers?
 
-\subsection{Word Representations}
+\subsection{Word Representations}\label{sec:word_representations}
 One way is to represent a word by using its dictionary index, but, in this way, words with higher indices would impact more on the model output, introducing an unacceptable bias.
 
 Another, unbiased way of representing a word is by using a \keyword{one-hot representation}: each word is a vector \(\mathbf{x}\) of dimension \(|V|\) where each component \(x_i\) is such that:
@@ -696,7 +698,7 @@ The threshold adapts dynamically to the model confidence and drops distribution 
     In both cases, words belonging to tails will be discarded.
 \end{example}
 
-\section{Recurrent Neural Networks}
+\section{Recurrent Neural Networks}\label{sec:rnns}
 The main problem of vanilla feed-forward neural networks is that they disregard feature order, treating each input token as indipendent.
 
 This is not desirable since the sentences \textit{The dinner was good, not bad at all} and \textit{The dinner was bad, not good at all} share all words but have opposite meaning.
@@ -705,7 +707,7 @@ Recurrent Neural Networks (RNNs) allow input texts of arbitrary length and unlim
 Then, these state objects are sent to a larger network to solve the downstream task, making RNNs \textit{preprocessing modules}.
 
 \subsection{Abstract Formalization}
-Let \(x_{i:j}\) be the sequence of tokens \(x_{i},\dots,x_{j} \in \mathbb{R}^{d_{in}}\). From the outside, an RNN module takes an input sequence \(x_{1:n}\) and returns a single output vector \(y_{n}\in \mathbb{R}^{d_{out}}\):
+Let \(x_{i:j}\) be the sequence of tokens\footnote{From now on, we will refer to both token embeddings and tokens with \textit{token}.} \(x_{i},\dots,x_{j} \in \mathbb{R}^{1\times d_{in}}\). From the outside, an RNN module takes an input sequence \(x_{1:n}\) and returns a single output vector \(y_{n}\in \mathbb{R}^{1\times d_{out}}\):
 \[
 y_{n}=\text{RNN}(x_{1:n})
 \]
@@ -725,7 +727,7 @@ y_{i}&=O(s_{i}) \\
 s_{i}&=R(s_{i-1};x_{i})
 \end{aligned}
 \]
-with \(x_{i}\in \mathbb{R}^{d_{in}}\), \(y_{i} \in \mathbb{R}^{d_{out}}\), \(s_{i}\in \mathbb{R}^{f(d_{out})}\).
+with \(x_{i}\in \mathbb{R}^{1\times d_{in}}\), \(y_{i} \in \mathbb{R}^{1\times d_{out}}\), \(s_{i}\in \mathbb{R}^{1\times f(d_{out})}\).
 The functions \(O\), \(R\) are deterministic but their behavior is modified through the network parameters \(\theta\), which are updated during training.
 Figure~\ref{fig:rnn_dag} shows the unrolling of this recursion into a directed acyclic graph (DAG).
 
@@ -861,21 +863,25 @@ Since RNNs are typically modules inside a larger network, the training loss func
 \end{figure}
 
 \subsection{RNNs Usage Patterns}
-An RNN produces one output vector at time, and we could want to consider the full output sequence \(y_{1:n}\) or just the last output \(y_{n}\) depending on the downstream task.
-This makes RNNs very flexible modules that can be used for different roles inside a greater neural network.
+An RNN produces one output vector at time. We could consider the full output sequence \(y_{1:n}\) or just the last output \(y_{n}\) depending on the downstream task.
+This makes RNNs very flexible modules that can be used for different roles inside bigger networks.
 
 \paragraph{Encoder}
-The last output vector \(y_n\) is conditioned by the whole input sequence. Hence, it can be trained to be an encoding of \(x_{1:n}\).
+The last output vector \(y_n\) is conditioned by the whole input sequence \(x_{1:n}\) and can be trained \textit{encode} it.
 In this case, the loss function depends only on \(y_n\).
 
-\paragraph{Transducer (Language Model)}
-We can treat the RNN as a transducer, producing an output \(y_{i}=\hat{t}_{i}\) for each input \(x_{i}\) it reads in. In this way, we can compute a local loss signal \(L_{\text{local}}(\hat{t}_{i}, t_{i})\) for each of the outputs \(\hat{t}_{i}\) based on a true label \(t_{i}\). The loss for the unrolled sequence will then be
+\paragraph{Decoder}
+We can treat the RNN as a decoder (also called transducer): for each input \(x_{i}\), the model produces an output \(y_{i}\) which is used for the downstream task. The task can be decomposed in local tasks each with a local loss function that depends only on \(y_i\):
 \[
-L(\hat{t}_{1:n}, t_{1:n})=\sum_{i=1}^{n}L_{\text{local}}(\hat{t}_{i}, t_{i})
+    L_{\text{local}}(\hat{t}_{i}, t_{i}).
 \]
-or using another combination of the local losses such as average or weighted average.
+Then, once all local tasks are done, we calculate the overall loss by summing the local loss signals:\footnote{In general, one can combine the local loss values as they want: with a sum, a weighted sum, an average and so on.}
+\[
+L(\hat{t}_{1:n}, t_{1:n})=\sum_{i=1}^{n}L_{\text{local}}(\hat{t}_{i}, t_{i}).
+\]
 
-We can naturally use an RNN transducer as a language model by training each \(y_i\) to be the probability distribution estimate \(\hat{p}(x_{i+1}\mid x_{1:i})\) of the next token \(x_{i+1}\) given the whole left context and comparing it with the target distribution \(p\).
+\noindent
+We can naturally use an RNN decoder for language modeling by feeding each \(y_i\) into a neural network that calculates the probability distribution estimate \(\hat{p}(x_{i+1}\mid x_{1:i})\) of the next token \(x_{i+1}\) over the token vocabulary given the whole left context.
 RNN-based language models provide vastly better perplexities than traditional language models.
 
 Figure~\ref{fig:rnn_generator} shows the computational DAG of an auto-regressive RNN generator model.
@@ -883,7 +889,7 @@ Figure~\ref{fig:rnn_generator} shows the computational DAG of an auto-regressive
 \begin{figure}
 \label{fig:rnn_generator}
 \centering
-\caption{An RNN transducer used as generator. Each output vector the conditioned probability distribution of the next token over the token vocabulary. A token is sampled as the next word and fed into the network as the following input token.}
+\caption{An RNN transducer used as generator. Each output vector is fed to a neural network that calculates the conditioned probability distribution estimate of the next token over the token vocabulary. A token is then sampled as the next token and fed into the network as the following input token.}
 \begin{tikzpicture}[
     >=Stealth,
     node distance=1.4cm and 1.6cm,
@@ -936,6 +942,12 @@ Figure~\ref{fig:rnn_generator} shows the computational DAG of an auto-regressive
         to[out=-90, in=235, looseness=1.05] node[below=4pt, pos=0.68] {sample $x_3$} ([yshift=-2.4cm]dots.south);
 \end{tikzpicture}
 \end{figure}
+
+\paragraph{Encoder-Decoder}
+We can pair an RNN encoder with an RNN decoder to build a sequence-to-sequence model that takes a context sequence \(c_{1:m}\) in input, encodes it into a vector \(c=y_m\), that is then fed into the decoder.
+
+The NLP task that benefited the most from this architecture is machine language translation: the input sentence in language A was encoded into a conditioning vector, that was fed into a decoder which generated the corresponding sentence in language B.
+These models were trained with pairs of corresponding sentences of language A and B.
 
 \subsection{Bi-directional RNNs (biRNNs)}
 A bi-directional RNN allows unlimited conditioning in both left-to-right and right-to-left directions by using two RNNs simultaneously: a forward \(\text{RNN}(R^f, O^f)\) that is fed with the forward word sequence \(x_{1:n}\) and a backward \(\text{RNN}(R^b, O^b)\) that is fed with the reversed sequence \(x_{n:1}\).
@@ -1149,7 +1161,7 @@ In this section, we will present some RNN implementations, from the very basic S
 
 \paragraph{Simple-RNN}
 The Simple-RNN, also known as the Elman Network, from the name of its inventor\footnote{Jeffrey Locke Elman.}, implements the \(O\) function with identity and the \(R\) function with a simple learnable layer.
-More in detail, the concatenation of the previous state \(s_{i-1}\) and the new input token \(x_i\) is multiplied by a learnable weight matrix \(W\). This result is summed with a learnable bias term \(b\) and then fed into an activation function \(g\).
+More in detail, the concatenation of the previous state \(s_{i-1}\in\R^{1\times d_{out}}\) and the new input token \(x_i\in\R^{1\times d_{in}}\) is multiplied by a learnable weight matrix \(W\in\R^{(d_{out} + d_{in})\times d_{out}}\). This result is summed with a learnable bias term \(b\in\R^{1\times d_{out}}\) and then fed into an activation function \(g\).
 Formally,
 \[
 \begin{aligned}
@@ -1179,9 +1191,9 @@ Different usages of these gates define different gated architectures of RNNs.
 Of course, the behavior of gates is not static, but learned during training and depends on their goal.
 
 Long Short-Term Memory (LSTM) is the most famous example of gated architecture.
-It splits the state vector \(s_j\) in two halves, one (\(c_j\)) for long-term memory and one (\(h_j\)) for short-term memory.
+It splits the state vector \(s_j\in\R^{1\times 2d_{hid}}\) in two halves, one (\(c_j\in\R^{d_{hid}}\)) for long-term memory and one (\(h_j\in\R^{d_{hid}}\)) for short-term memory.
 
-At each step \(j\), to derive the new long-term memory \(c_j\), a forget gate \(f\) and an input gate \(i\) filter, respectively, the information of \(c_{j-1}\), the past long-term memory, has to be forgotten and the information that has to be memorized from a combination \(z\) of both input token \(x_j\) and \(h_{j-1}\), the past short-term memory.
+At each step \(j\), to derive the new long-term memory \(c_j\), a forget gate \(f\) and an input gate \(i\) filter, respectively, the information of \(c_{j-1}\), the past long-term memory, has to be forgotten and the information that has to be memorized from a combination \(z\) of both input token \(x_j\in\R^{1\times d_{emb}}\) and \(h_{j-1}\), the past short-term memory.
 Then, the new short-term memory \(h_j\) is obtained by filtering the the new long-term memory \(c_j\) with an output gate \(g\).
 Finally, the new state vector \(s_j\) and the output \(y_j\) are obtained by means of the \(R\) and \(S\) functions respectively.
 Figure~\ref{fig:lstm_cell} show the computational graph of an LSTM cell at time step \(j\), depicting how the input and the past memories flow through the gates to create the new state and output.
@@ -1340,7 +1352,1021 @@ Formally,
     z&=\tanh(x_{j}W^{(z)} + h_{j-1}U^{(z)}).
 \end{aligned}
 \]
+where $W^{(\cdot)}\in\R{d_{\text{emb}} \times d_{\text{hid}}}$ and $U^{(\cdot)}\in\R^{d_{\text{hid}} \times d_{\text{hid}}}$.
+
+\noindent
+Regarding the computational complexity of evaluating a sequence of $n$ tokens, at each time step $j$, computing each of the four equations ($i, f, o, z$) requires two vector-matrix multiplications: $x_j W^{(\cdot)}$, costing $O(d_{\text{emb}} d_{\text{hid}})$, and $h_{j-1} U^{(\cdot)}$, costing $O(d_{\text{hid}}^2)$.
+The subsequent vector additions, element-wise multiplications ($\odot$), and activation functions ($\sigma, \tanh$) operate on vectors of length $d_{\text{hid}}$ and cost $O(d_{\text{hid}})$, which is dominated by the matrix multiplications.
+
+Because the sequence is processed sequentially across $n$ steps (dropping constant factors), the total computational complexity is:
+
+$$O\big(n \cdot d_{\text{hid}} (d_{\text{emb}} + d_{\text{hid}})\big).$$
+
+\noindent
+In the case where $d_{\text{emb}} = d_{\text{hid}} = d$, this simplifies to $O(n d^2)$.
+
 \subsubsection{From RNNs to Transformers}
 While theoretically very powerful, RNNs have shown to be very hard to train at scale because of their sequential nature. Because each step relies on the completion of the previous one, training cannot be parallelized across sequence length, creating a severe computational bottleneck on modern hardware.
-To overcome these limitations, the Transformer architecture eliminated recurrence entirely while keeping the self-attention mechanism that was first applied to RNNs and that will be introduced in the next section.
+To overcome these limitations, the Transformer architecture eliminated recurrence entirely while keeping the attention mechanism that was first applied to RNNs and that will be introduced in the next section.
+
+\section{Transformers}\label{sec:transformers}
+Given a sequence of input tokens\footnote{Actually, token embeddings.} \(x_{1:n}\), a transformer produces a sequence of output tokens \(\tilde{x}_{1:n}\) that is more useful for solving the downstream task.\cite{bishop2023}
+In fact, as recurrent neural networks, transformers are modules that are typically used in bigger neural networks.
+
+\subsection{Attention}
+Consider the following sentences containing the polysemic word \textit{bank}:
+\begin{itemize}
+    \item \textit{I swam across the river to get to the other bank.}
+    \item \textit{I walked across the road to get cash from the bank.}
+\end{itemize}
+
+It is clear that the meaning of the word \textit{bank} in the first sentence is that of \textit{river bank}, while in the second sentence it refers to the institution that holds money.
+But what makes this so clear to us?
+Since we read English from left to right, once we arrive to the word \textit{bank} in the first (second) sentence, we have already seen the words \textit{swam} (\textit{walked}) and \textit{river} (\textit{cash}), which strongly suggest an interpretation.
+In other words, when determining the meaning of \textit{bank}, we give \keyword{attention} to some words more than others.
+This makes perfectly sense and in fact agrees with the distributional hypothesis of language, presented in section~\ref{sec:word_representations}.
+Moreover, this mechanism applies to every other word of the sentence and not only to \textit{bank}.
+
+The described mechanism is more semantical than syntactical: when determining the meaning of a word, we attend more to some words than others depending on the words themselves and not \emph{only} on their positions. Otherwise, paraphrased sentences would break it.
+Moreover, attention is asymmetric. For example, consider the sentence
+\begin{center}
+    \textit{Among the possible tools, Mike opted for the hammer.}
+\end{center}
+Since a hammer is certainly a tool, but a tool is not necessarily a hammer, the amount of attention that \textit{hammer} gives to \textit{tool} should be greater than the amount of attention that \textit{tool} gives to \textit{hammer}.
+
+\begin{note}{Why is this called \textit{self}-attention?}
+    To find why the described mechanism is called \keyword{\textit{self}-attention}, we must enter the field of information retrieval, where the concept of attention was first explored.
+
+    Suppose a user wants to watch a movie on an online platform but don't know which one.
+    To help users find the desired movie, the platform implements a search engine, based on a database where each movie (the \textit{value}) has a \textit{key} encoding its attributes, that returns some results upon receiving a \textit{query}, compatible with \textit{keys}, as input.
+    If the search engine returns a single value, this process is called \textbf{hard attention} --- and the user attention is fully concentrated in that single value ---, while if it returns multiple values, it is called \textbf{soft attention} --- with the user attention being distributed across the different values.
+
+    In our case, each token \(x_i\) makes a query (\q{Help me understanding myself}) to every token \(x_j\), calculating a \q{score} between \(x_i\) and \(x_j\), which is then a key, and obtains \(x_j\) itself as the answer --- and so \(x_j\) is also a value.
+    To understand its meaning, \(x_i\) will finally combine these answers.
+
+    Since queries, keys and values belong to the same set, this process is called \textit{self}-attention.
+\end{note}
+
+Starting from this insight, we will now build the formal definition of the self-attention mechanism.
+
+\subsection{Attention Formalization}
+Given an input token\footnote{For simplicity, we will sometimes call \textit{tokens} both token embeddings and tokens.} sequence \(x_{1:n}\), to each token \(x_i\in\mathbb{R}^{1\times d_{emb}}\) is associated a query vector \(q_i\in\mathbb{R}^{1\times d_q}\), key vector \(k_i\in\mathbb{R}^{1\times d_k}\) and value vector \(v_i\in\mathbb{R}^{1\times d_v}\).
+Each token \(x_i\) queries all the keys \(k_j\) with its query vector \(q_i\) to calculate the \keyword{attention weights}. We calculate the dot product between the query and the \(n\) keys\footnote{As a consequence, keys and queries must be compatible vectors. Formally, \(d_k = d_q\) and we will refer to both with \(d\).} as a measure of similarity and then apply Softmax so that attention weights are non negative (no negative attention allowed) and sum to one, so that giving more attention to a key means giving less attention to other ones:
+\[
+    a_{ij} = \frac{\exp(q_i k_j^\top)}{\sum_{l=1}^{n} \exp(q_i k_l^\top)} \in \mathbb{R}.
+\]
+Then, the enriched representation \(\bar{x}_i\in\mathbb{R}^{d_v}\) is obtained by linearly combining the values:
+\[
+    \bar{x}_i = \sum_{j=1}^{n} a_{ij}v_j.
+\]
+\noindent
+But how are these query, key and value vectors actually derived?
+Each of these is obtained by multiplying the token \(x_i\) (whose value is fixed) with a learnable weight matrix: \(W^{(q)}\in\mathbb{R}^{d_{emb}\times d_q}\) for queries, \(W^{(k)}\in\mathbb{R}^{d_{emb}\times d_k}\) for keys, \(W^{(v)}\in\mathbb{R}^{d_{emb}\times d_v}\) for values, so that:
+\[\begin{aligned}
+    q_i &= x_i \cdot W^{(q)} \\
+    k_i &= x_i \cdot W^{(k)} \\
+    v_i &= x_i \cdot W^{(v)}.
+\end{aligned}\]
+These three matrices are shared across all query, key and value vectors. This is quite good to keep training cheap, since we must calculate the enriched representation of each of the \(n\) sequence tokens.
+During training, the weight matrices will be adjusted so that query vectors will ask for the right features, key vectors will expose the relevant information and value vectors will provide the most useful information. The exact meaning of \textit{right}, \textit{relevant} and \textit{most useful} depends on the downstream task.
+
+\begin{note}{Positional Information}
+    The current attention mechanism focuses only on the token themselves, without any interest in their positions, while we know that \textit{only if} is very different from \textit{if only}.
+    Since many different solutions are possible, we will address this problem in the next chapter.
+\end{note}
+
+\subsection{Attention Head}
+Our goal is to build a neural network that implements the attention mechanism for every token of the input sequence.
+Starting from input representation, we can stack each token embedding (which is a row vector) vertically into an embedding matrix \(X\in\mathbb{R}^{n\times d_{emb}}\) where the \(i\)-th row corresponds to the \(i\)-th token \(x_i\).
+Then, we obtain the query, key and value matrices by multiplying them with their weight matrix:
+\[\begin{aligned}
+    \mathbb{R}^{n\times d_q}\ni Q &= X W^{(q)} \\
+    \mathbb{R}^{n\times d_k}\ni K &= X W^{(k)} \\
+    \mathbb{R}^{n\times d_v}\ni V &= X W^{(v)}.
+\end{aligned}\]
+
+\noindent
+Multiplying the query matrix with the key matrix and applying Softmax row-wise will calculate the attention matrix \(A\) containing all \(n^2\) attention weights:
+\[
+   \mathbb{R}^{n\times n}\ni A = \operatorname{Softmax}\left[Q K^{\top}\right].
+\]
+
+\noindent
+Finally, multiplying the attention matrix by the value matrix will yield the enriched embedding matrix \(\bar{X}\):
+\[
+    \mathbb{R}^{n\times d_v}\ni \bar{X} = A V = \operatorname{Softmax}\left[Q K^{\top}\right] V.
+\]
+\noindent
+This network is called \keyword{attention head}, denoted with \(\AttentionHead\), and its computational graph is presented in figure~\ref{fig:attention_head}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    % Node styles (matching the SGNS reference diagram)
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={base, fill=blue!12, draw=blue!65!black},
+    qkvnode/.style={base, fill=teal!12, draw=teal!65!black},
+    scalenode/.style={base, fill=red!10, draw=red!65!black},
+    op/.style={
+        circle,
+        minimum size=0.82cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    funcbox/.style={
+        base,
+        minimum width=1.6cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    attnnode/.style={base, fill=blue!12, draw=blue!65!black},
+    outbox/.style={
+        base,
+        minimum width=3.6cm,
+        minimum height=0.82cm,
+        fill=orange!15,
+        draw=orange!75!black
+    },
+    arr/.style={->, draw=black!75, rounded corners=5pt},
+    varr/.style={->, draw=teal!65!black, thick, rounded corners=5pt}
+]
+
+% -------------------------------------------------------
+% Row 0: Input Embedding Matrix (y = 0)
+% -------------------------------------------------------
+\node[inputnode] (X) at (0, 0) {$X$};
+
+% -------------------------------------------------------
+% Row 1: Q and K Projections (y = 1.45)
+% -------------------------------------------------------
+\node[qkvnode] (Q) at (-1.35, 1.45) {$Q$};
+\node[qkvnode] (K) at ( 1.35, 1.45) {$K$};
+
+% -------------------------------------------------------
+% Row 2: Scaling Factor & First Product (y = 2.9)
+% -------------------------------------------------------
+\node[scalenode] (scale) at (-2.9, 2.9) {$\displaystyle\frac{1}{\sqrt{d}}$};
+\node[op]        (prod1) at ( 0,   2.9) {$\mathrm{prod}$};
+
+% Value V positioned to the right (y = 3.35)
+\node[qkvnode]   (V)     at ( 2.9, 3.35) {$V$};
+
+% -------------------------------------------------------
+% Row 3: Softmax (y = 4.35)
+% -------------------------------------------------------
+\node[funcbox] (softmax) at (0, 4.35) {$\operatorname{Softmax}$};
+
+% -------------------------------------------------------
+% Row 4: Attention Matrix A (y = 5.65)
+% -------------------------------------------------------
+\node[attnnode] (A) at (0, 5.65) {$A$};
+
+% -------------------------------------------------------
+% Row 5: Second Product (y = 6.95)
+% -------------------------------------------------------
+\node[op] (prod2) at (1.45, 6.95) {$\mathrm{prod}$};
+
+% -------------------------------------------------------
+% Row 6: Output Enriched Representation X_bar (y = 8.35)
+% -------------------------------------------------------
+\node[outbox] (Xbar) at (1.45, 8.35)
+    {$\displaystyle \bar{X} = \operatorname{Softmax}\!\left[\frac{QK^\top}{\sqrt{d}}\right] V$};
+
+% -------------------------------------------------------
+% Connections: Bottom-up orthogonal flow
+% -------------------------------------------------------
+% X -> Q, K, and V
+\draw[arr]  (X.north) -- ++(0, 0.38) -| (Q.south);
+\draw[arr]  (X.north) -- ++(0, 0.38) -| (K.south);
+\draw[varr] (X.east)  -| (V.south);
+
+% Q, K, and 1/sqrt(d) -> prod1
+\draw[arr] (Q.north)    |- ([yshift=-0.16cm]prod1.west);
+\draw[arr] (K.north)    |- ([yshift=-0.16cm]prod1.east);
+\draw[arr] (scale.east) -- (prod1.west);
+
+% prod1 -> Softmax -> A
+\draw[arr] (prod1.north)   -- (softmax.south);
+\draw[arr] (softmax.north) -- (A.south);
+
+% A and V -> prod2
+\draw[arr]  (A.north) |- (prod2.west);
+\draw[varr] (V.north) |- (prod2.east);
+
+% prod2 -> X_bar
+\draw[arr] (prod2.north) -- (Xbar.south);
+
+\end{tikzpicture}
+\caption{Bottom-up computational graph of an attention head.}
+\label{fig:attention_head}
+\end{figure}
+
+\noindent
+Since none of the weight matrices depends on the input sequence length \(n\), an attention head can handle arbitrary long sequences.
+However, the query, key, value matrices have \(n\) rows and the attention weight matrix has \(n^2\) elements that are calculated via Softmax.
+While \(n\) can be arbitrarily big, compute, memory and model performance concerns cannot be disregarded and will be addressed in the next chapter.
+
+\begin{note}{}
+At the beginning of training, the weights are sampled from a normal distribution with zero mean and variance \(1\).
+The variance of a dot product \(q\cdot k\) is given by
+\[
+    \sum_{l=1}^{d}\Var(q_l) \cdot \Var(k_l) = \sum_{l=1}^{d} 1\cdot 1 = d
+\]
+and so it grows linearly with \(d\), meaning that \(q\cdot k\) can be very big in module, causing \(\Softmax\) to approach a flat interval, causing in turn very small gradients and making training very slow.
+We can solve this problem by normalizing every such dot product with \(\sqrt{d}\), since normalizing a random variable by a constant \(c\) scales its variance by \(c^2\):
+\[
+    \bar{X} = A V = \operatorname{Softmax}\left[\frac{Q K^{\top}}{\sqrt{d}}\right] V.
+\]
+Other gimmicks and optimizations for the attention head will be explored later.
+\end{note}
+
+\subsection{Multi-head attention}
+In natural language, words have several kinds of relations, such as semantics, tense etc.
+Using a single attention head would result in averaging all these relations. Instead, we can fed the embedding matrix \(X\) into \(h\) distinct attention heads.
+More precisely, we stack \(h\) attention heads horizontally and multiply the resulting matrix by a new weight matrix \(W^{(o)}\in\R^{d_v h \times d_o}\):
+\[
+    \R^{n\times d_o}\ni Y = [\AttentionHead_1(X);\ldots;\AttentionHead_h(X)]W^{(o)}.
+\]
+Typically, \(d_o = d_{emb}\) so that \(Y\) has the same size of \(X\), allowing residual connections between \(X\) and \(Y\).\footnote{We will discuss about this in a moment.}
+Moreover, we usually set \(d_v = d_{emb}/h\) so that \([\AttentionHead_1(X);\ldots;\AttentionHead_h(X)]\), \(X\) and \(Y\) have the same size and \(d = d_{emb}/h\) so that \(Q,K,V\) have all the same size hence allowing algorithmic optimizations.
+Figure~\ref{fig:multi_head_attention} shows the computational graph of the described \keyword{multi-head attention layer}, which we will denote as \(\MultiHeadAttention\).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={
+        base,
+        fill=blue!12,
+        draw=blue!65!black
+    },
+    headnode/.style={
+        base,
+        minimum width=1.7cm,
+        minimum height=0.72cm,
+        fill=teal!12,
+        draw=teal!65!black
+    },
+    weightnode/.style={
+        base,
+        minimum width=1.3cm,
+        fill=red!10,
+        draw=red!65!black
+    },
+    op/.style={
+        circle,
+        minimum size=0.82cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    funcbox/.style={
+        base,
+        minimum width=2.2cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    concatnode/.style={
+        rectangle,
+        draw=black,
+        fill=yellow!15,
+        rounded corners=5pt,
+        thick,
+        minimum width=1.7cm,
+        minimum height=0.6cm,
+        inner sep=1pt
+    },
+    outputnode/.style={
+        base,
+        fill=orange!15,
+        draw=orange!75!black
+    },
+    arr/.style={->, draw=black!75, rounded corners=5pt},
+]
+
+% -------------------------------------------------------
+% Row 0: Input Embedding Matrix (y = 0)
+% -------------------------------------------------------
+\node[inputnode] (X) at (0, 0) {$X$};
+
+% -------------------------------------------------------
+% Row 1: h Distinct Attention Heads (y = 1.6)
+% -------------------------------------------------------
+\node[headnode] (H1) at (-4.35, 1.6) {$\AttentionHead_1$};
+\node[headnode] (H2) at (-1.45, 1.6) {$\AttentionHead_2$};
+\node           (Hd) at ( 1.45, 1.6) {$\cdots$};
+\node[headnode] (Hh) at ( 4.35, 1.6) {$\AttentionHead_h$};
+% -------------------------------------------------------
+% Row 2: Horizontal Stacking / Concatenation (y = 3.2)
+% -------------------------------------------------------
+\node[funcbox] (concat) at (0, 3.2) {concat};
+
+% -------------------------------------------------------
+% Row 3: Linear Projection Product & Weight Matrix W^(o) (y = 4.6)
+% -------------------------------------------------------
+\node[op]         (prod) at (0, 4.6)   {$\mathrm{prod}$};
+\node[weightnode] (Wo)   at (2.2, 4.6) {$W^{(o)}$};
+
+% -------------------------------------------------------
+% Row 4: Output Matrix Y (y = 6.0)
+% -------------------------------------------------------
+\node[outputnode] (Y) at (0, 6.0) {$Y$};
+
+% -------------------------------------------------------
+% Connections: Bottom-up orthogonal flow
+% -------------------------------------------------------
+% X -> h Attention Heads
+\draw[arr] (X.north) -- ++(0, 0.45) -| (H1.south);
+\draw[arr] (X.north) -- ++(0, 0.45) -| (H2.south);
+\draw[arr] (X.north) -- ++(0, 0.45) -| (Hh.south);
+
+% Attention Heads -> Concatenate
+\draw[arr] (H1.north) -- ++(0, 0.45) -| ([xshift=-0.75cm]concat.south);
+\draw[arr] (H2.north) -- ++(0, 0.45) -| ([xshift=-0.25cm]concat.south);
+\draw[arr] (Hh.north) -- ++(0, 0.45) -| ([xshift= 0.75cm]concat.south);
+
+% Concatenate -> prod
+\draw[arr] (concat.north) -- (prod.south);
+
+% W^(o) -> prod
+\draw[arr] (Wo.west) -- (prod.east);
+
+% prod -> Y
+\draw[arr] (prod.north) -- (Y.south);
+
+\end{tikzpicture}
+\caption{Bottom-up computational graph of a multi-head attention layer with $h$ heads.}
+\label{fig:multi_head_attention}
+\end{figure}
+
+\noindent
+The entire multi-head attention layer applies several transformations to \(X\) to obtain its enriched representation \(Y\).
+However, all these transformations are linear and the only non-linearity is the Softmax function used to calculate the attention matrices of the attention heads.
+This means that \(Y\) lies in the same subspace spanned by the input tokens \(x_1, \ldots, x_n\).
+To give more power to this architecture, we can insert each of the \(n\) output tokens \(y_i\) into a feed-forward network (denoted with \(\MLP\)) with one hidden layer of dimension \(d_{ff} > d_{emb}\) and non-linear activation functions, obtaining a further enriched token \(\tilde{x}_i\) belonging to the \(\tilde{X}\) matrix:
+\[
+    \R^{n\times d_{emb}}\ni\tilde{X} = \MLP(Y) = \MultiHeadAttention(X).
+\]
+This additional neural network is shared among the output tokens so that the overall architecture can still process input sequences of varying length.
+This weight sharing also reduces the training costs.
+Figure~\ref{fig:multi_attention_layer_mlp} shows the computational graph of this extended multi-head attention layer.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={
+        base,
+        fill=blue!12,
+        draw=blue!65!black
+    },
+    headnode/.style={
+        base,
+        minimum width=1.7cm,
+        minimum height=0.72cm,
+        fill=teal!12,
+        draw=teal!65!black
+    },
+    weightnode/.style={
+        base,
+        minimum width=1.3cm,
+        fill=red!10,
+        draw=red!65!black
+    },
+    op/.style={
+        circle,
+        minimum size=0.82cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    funcbox/.style={
+        base,
+        minimum width=2.2cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    outputnode/.style={
+        base,
+        minimum width=1.0cm,
+        minimum height=0.64cm,
+        fill=orange!15,
+        draw=orange!75!black
+    },
+    mlpnode/.style={
+        base,
+        minimum width=1.35cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    xtilde/.style={
+        base,
+        minimum width=1.0cm,
+        minimum height=0.64cm,
+        fill=green!12,
+        draw=green!60!black
+    },
+    % Dashed/faded variants for i=1 and i=n
+    faded/.style={
+        opacity=0.5
+    },
+    arr/.style={->,
+        draw=black!75,
+        rounded corners=5pt
+    },
+    groupbox/.style={
+        rounded corners=5pt,
+        draw=orange!75!black,
+        fill=orange!4,
+        inner xsep=10pt,
+        inner ysep=8pt
+    },
+    tildegroup/.style={
+        rounded corners=5pt,
+        draw=green!60!black,
+        fill=green!4,
+        inner xsep=10pt,
+        inner ysep=8pt
+    }
+]
+
+% -------------------------------------------------------
+% Row 0: Input Embedding Matrix (y = 0)
+% -------------------------------------------------------
+\node[inputnode] (X) at (0, 0) {$X$};
+
+% -------------------------------------------------------
+% Row 1: h Distinct Attention Heads (y = 1.6)
+% -------------------------------------------------------
+\node[headnode] (H1) at (-4.35, 1.6) {$\AttentionHead_1$};
+\node[headnode] (H2) at (-1.45, 1.6) {$\AttentionHead_2$};
+\node           (Hd) at ( 1.45, 1.6) {$\cdots$};
+\node[headnode] (Hh) at ( 4.35, 1.6) {$\AttentionHead_h$};
+
+% -------------------------------------------------------
+% Row 2: Horizontal Stacking / Concatenation (y = 3.2)
+% -------------------------------------------------------
+\node[funcbox] (concat) at (0, 3.2) {concat};
+
+% -------------------------------------------------------
+% Row 3: Linear Projection Product & Weight Matrix W^(o) (y = 4.6)
+% -------------------------------------------------------
+\node[op]         (prod) at (0, 4.6)   {$\mathrm{prod}$};
+\node[weightnode] (Wo)   at (2.2, 4.6) {$W^{(o)}$};
+
+% -------------------------------------------------------
+% Row 4: Output Tokens y_1, y_2, ..., y_n in group box Y (y = 6.35)
+% -------------------------------------------------------
+\node[outputnode] (y1) at (-3.0, 6.35) {$y_1$};
+\node[outputnode] (y2) at (-1.0, 6.35) {$y_2$};
+\node             (yd) at ( 1.0, 6.35) {$\cdots$};
+\node[outputnode] (yn) at ( 3.0, 6.35) {$y_n$};
+
+\begin{scope}[on background layer]
+    \node[groupbox, fit=(y1) (y2) (yd) (yn), label={[text=orange!75!black]left:$Y$}] (Ybox) {};
+\end{scope}
+
+% -------------------------------------------------------
+% Row 5: Shared MLP Layer (y = 8.15)
+% -------------------------------------------------------
+\node[mlpnode, faded] (mlp1) at (-3.0, 8.15) {MLP};
+\node[mlpnode]        (mlp2) at (-1.0, 8.15) {MLP};
+\node                 (mlpd) at ( 1.0, 8.15) {$\cdots$};
+\node[mlpnode, faded] (mlpn) at ( 3.0, 8.15) {MLP};
+
+% Very fat, uniformly transparent double arrow behind the MLP nodes
+\begin{scope}[on background layer]
+    \node[
+        double arrow,
+        draw=none,
+        fill=violet!50,
+        fill opacity=0.35,
+        minimum height=8.1cm,            % total length from tip to tip
+        minimum width=1.75cm,            % shaft thickness (> 0.64cm MLP height)
+        double arrow head extend=0.25cm
+    ] at (0, 8.15) {};
+\end{scope}
+
+% -------------------------------------------------------
+% Row 6: Enriched Tokens \tilde{x}_1, \tilde{x}_2, ..., \tilde{x}_n (y = 9.75)
+% -------------------------------------------------------
+\node[xtilde] (xt1) at (-3.0, 9.75) {$\tilde{x}_1$};
+\node[xtilde]        (xt2) at (-1.0, 9.75) {$\tilde{x}_2$};
+\node                (xtd) at ( 1.0, 9.75) {$\cdots$};
+\node[xtilde] (xtn) at ( 3.0, 9.75) {$\tilde{x}_n$};
+
+\begin{scope}[on background layer]
+    \node[tildegroup, fit=(xt1) (xt2) (xtd) (xtn), label={[text=green!60!black]left:$\tilde{X}$}] (Xtbox) {};
+\end{scope}
+
+% -------------------------------------------------------
+% Connections: Bottom-up orthogonal flow
+% -------------------------------------------------------
+% X -> h Attention Heads
+\draw[arr] (X.north) -- ++(0, 0.45) -| (H1.south);
+\draw[arr] (X.north) -- ++(0, 0.45) -| (H2.south);
+\draw[arr] (X.north) -- ++(0, 0.45) -| (Hh.south);
+
+% Attention Heads -> Concatenate
+\draw[arr] (H1.north) -- ++(0, 0.45) -| ([xshift=-0.75cm]concat.south);
+\draw[arr] (H2.north) -- ++(0, 0.45) -| ([xshift=-0.25cm]concat.south);
+\draw[arr] (Hh.north) -- ++(0, 0.45) -| ([xshift= 0.75cm]concat.south);
+
+% Concatenate -> prod & W^(o) -> prod
+\draw[arr] (concat.north) -- (prod.south);
+\draw[arr] (Wo.west)      -- (prod.east);
+
+% prod -> Y group box
+\draw[arr] (prod.north) -- (Ybox.south);
+
+% y_i -> MLP -> \tilde{x}_i (i=1, n faded/dashed; i=2 solid)
+\draw[arr, faded] (y1.north)   -- (mlp1.south);
+\draw[arr]        (y2.north)   -- (mlp2.south);
+\draw[arr, faded] (yn.north)   -- (mlpn.south);
+
+\draw[arr, faded] (mlp1.north) -- (xt1.south);
+\draw[arr]        (mlp2.north) -- (xt2.south);
+\draw[arr, faded] (mlpn.north) -- (xtn.south);
+
+\end{tikzpicture}
+\caption{Bottom-up computational graph of a multi-head attention layer followed by a weight-shared feed-forward network (MLP) applied to each token $y_i$.}
+\label{fig:multi_attention_layer_mlp}
+\end{figure}
+
+\noindent
+As we will see in the next chapter, Transformer-based models stack several multi-head attention layers vertically, leading to a deep neural network.
+Training deep networks can be very challenging due to gradient vanishing, exploding gradients and scattered gradients.
+It is a common solution to add layer normalization and residual connections to a deep neural network to obtain a smooth gradient to descend efficiently.
+So, we add a residual connection from \(X\) to \(Y\) and from \(Y\) to \(\tilde{X}\), as well as a layer normalization on both these new sums:
+\[\begin{aligned}
+    \tilde{X} &= \LayerNorm(\MLP(Y) + Y) \\
+    Y &= \LayerNorm(\MultiHeadAttention(X) + X)
+\end{aligned}\]
+where \(\tilde{X}\) and \(Y\) are not the same as the previous architecture, since they are obtained with residual connections and layer normalization. While this could be confusing, it is made to keep light notation.
+The described network is called \keyword{transformer block} (denoted \(\TransformerBlock\)) and it's indeed the building block of deep Transformers.
+Another variant of the Transformer block applies layer normalization before the multi head attention layer, i.e. to the input \(X\), and before the neural network, i.e. to \(Y\).
+Figure~\ref{fig:transformer_blocks} shows both variants of Transformer blocks.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={
+        base,
+        fill=blue!12,
+        draw=blue!65!black
+    },
+    mhanode/.style={
+        base,
+        minimum width=2.8cm,
+        minimum height=0.72cm,
+        fill=teal!12,
+        draw=teal!65!black
+    },
+    op/.style={
+        circle,
+        minimum size=0.68cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    funcbox/.style={
+        base,
+        minimum width=2.2cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    outputnode/.style={
+        base,
+        fill=orange!15,
+        draw=orange!75!black
+    },
+    xtilde/.style={
+        base,
+        fill=green!12,
+        draw=green!60!black
+    },
+    arr/.style={->, draw=black!75, rounded corners=5pt},
+]
+
+% =======================================================
+% (a) Post-LN Transformer Block (LayerNorm applied after)
+% =======================================================
+\begin{scope}[xshift=-3.6cm]
+
+% Row 0: Input X
+\node[inputnode] (aX)   at (0, 0)    {$X$};
+
+% Row 1: Multi-Head Attention
+\node[mhanode]   (aMHA) at (0, 1.4)  {$\MultiHeadAttention$};
+
+% Row 2: Residual Add 1
+\node[op]        (aAdd1) at (0, 2.7) {$+$};
+
+% Row 3: LayerNorm 1
+\node[funcbox]   (aLN1) at (0, 3.9)  {$\LayerNorm$};
+
+% Row 4: Intermediate Output Y
+\node[outputnode](aY)   at (0, 5.15) {$Y$};
+
+% Row 5: MLP
+\node[funcbox]   (aMLP) at (0, 6.4)  {$\MLP$};
+
+% Row 6: Residual Add 2
+\node[op]        (aAdd2) at (0, 7.7) {$+$};
+
+% Row 7: LayerNorm 2
+\node[funcbox]   (aLN2) at (0, 8.9)  {$\LayerNorm$};
+
+% Row 8: Output \tilde{X}
+\node[xtilde]    (aXt)  at (0, 10.15){$\tilde{X}$};
+
+% Main vertical flow
+\draw[arr] (aX.north)    -- (aMHA.south);
+\draw[arr] (aMHA.north)  -- (aAdd1.south);
+\draw[arr] (aAdd1.north) -- (aLN1.south);
+\draw[arr] (aLN1.north)  -- (aY.south);
+\draw[arr] (aY.north)    -- (aMLP.south);
+\draw[arr] (aMLP.north)  -- (aAdd2.south);
+\draw[arr] (aAdd2.north) -- (aLN2.south);
+\draw[arr] (aLN2.north)  -- (aXt.south);
+
+% Residual connections (routed on the left)
+\draw[arr] (aX.north) -- ++(0, 0.35) -| (-2.2, 2.7) -- (aAdd1.west);
+\draw[arr] (aY.north) -- ++(0, 0.3)  -| (-2.2, 7.7) -- (aAdd2.west);
+
+% Subfigure label
+\node at (0, -0.95) {(a) Post-LN (LayerNorm after)};
+
+\end{scope}
+
+% =======================================================
+% (b) Pre-LN Transformer Block (LayerNorm applied before)
+% =======================================================
+\begin{scope}[xshift=3.6cm]
+
+% Row 0: Input X
+\node[inputnode] (bX)    at (0, 0)    {$X$};
+
+% Row 1: LayerNorm 1
+\node[funcbox]   (bLN1)  at (0, 1.35) {$\LayerNorm$};
+
+% Row 2: Multi-Head Attention
+\node[mhanode]   (bMHA)  at (0, 2.65) {$\MultiHeadAttention$};
+
+% Row 3: Residual Add 1
+\node[op]        (bAdd1) at (0, 3.95) {$+$};
+
+% Row 4: Intermediate Output Y
+\node[outputnode](bY)    at (0, 5.15) {$Y$};
+
+% Row 5: LayerNorm 2
+\node[funcbox]   (bLN2)  at (0, 6.4)  {$\LayerNorm$};
+
+% Row 6: MLP
+\node[funcbox]   (bMLP)  at (0, 7.7)  {$\MLP$};
+
+% Row 7: Residual Add 2
+\node[op]        (bAdd2) at (0, 8.95) {$+$};
+
+% Row 8: Output \tilde{X}
+\node[xtilde]    (bXt)   at (0, 10.15){$\tilde{X}$};
+
+% Main vertical flow
+\draw[arr] (bX.north)    -- (bLN1.south);
+\draw[arr] (bLN1.north)  -- (bMHA.south);
+\draw[arr] (bMHA.north)  -- (bAdd1.south);
+\draw[arr] (bAdd1.north) -- (bY.south);
+\draw[arr] (bY.north)    -- (bLN2.south);
+\draw[arr] (bLN2.north)  -- (bMLP.south);
+\draw[arr] (bMLP.north)  -- (bAdd2.south);
+\draw[arr] (bAdd2.north) -- (bXt.south);
+
+% Residual connections (routed on the left)
+\draw[arr] (bX.north) -- ++(0, 0.35) -| (-2.2, 3.95) -- (bAdd1.west);
+\draw[arr] (bY.north) -- ++(0, 0.3)  -| (-2.2, 8.95) -- (bAdd2.west);
+
+% Subfigure label
+\node at (0, -0.95) {(b) Pre-LN (LayerNorm before)};
+
+\end{scope}
+
+\end{tikzpicture}
+\caption{Bottom-up computational graphs of two Transformer block variants: (a) with layer normalization applied after the residual addition (Post-LN), and (b) with layer normalization applied before the attention and MLP sublayers (Pre-LN).}
+\label{fig:transformer_blocks}
+\end{figure}
+
+\noindent
+From now on, we will depict Transformer blocks as single blocks, as shown in figure~\ref{fig:transformer_block_abstract}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={
+        base,
+        fill=blue!12,
+        draw=blue!65!black
+    },
+    blocknode/.style={
+        base,
+        minimum width=2.8cm,
+        minimum height=0.8cm,
+        fill=teal!12,
+        draw=teal!65!black
+    },
+    xtilde/.style={
+        base,
+        fill=green!12,
+        draw=green!60!black
+    },
+    arr/.style={->, draw=black!75, rounded corners=5pt},
+]
+
+% Row 0: Input Matrix X
+\node[inputnode] (X)  at (0, 0)   {$X$};
+
+% Row 1: Transformer Block
+\node[blocknode] (TB) at (0, 1.6) {$\TransformerBlock$};
+
+% Row 2: Output Matrix \tilde{X}
+\node[xtilde]    (Xt) at (0, 3.2) {$\tilde{X}$};
+
+% Connections: Bottom-up flow
+\draw[arr] (X.north)  -- (TB.south);
+\draw[arr] (TB.north) -- (Xt.south);
+
+\end{tikzpicture}
+\caption{Bottom-up computational graph of a single Transformer block taking $X$ as input and producing $\tilde{X}$ as output.}
+\label{fig:transformer_block_abstract}
+\end{figure}
+
+\subsection{Computational Complexity}
+Let \(n\) be the sequence length, \(d_{emb}\) be the token embedding dimension, and \(h\) be the number of attention heads.
+
+\paragraph{Attention Head}
+Given the input matrix \(X \in \mathbb{R}^{n \times d_{emb}}\), a single attention head computes the query, key, and value matrices \(Q, K, V\) by multiplying \(X\) by three weight matrices in \(\mathbb{R}^{d_{emb} \times \frac{d_{emb}}{h}}\), which costs \(\BigO{n \frac{d_{emb}^2}{h}}\).
+Next, computing the attention scores \(Q K^{\top}\) multiplies an \(n \times \frac{d_{emb}}{h}\) matrix by a \(\frac{d_{emb}}{h} \times n\) matrix, costing \(\BigO{n^2 \frac{d_{emb}}{h}}\).
+Applying \(\Softmax\) to the resulting \(n \times n\) matrix requires \(\BigO{n}\) operations per row, hence costing \(\BigO{n^2}\) for the \(n\) rows; this term is dominated by the \(\BigO{n^2 \frac{d_{emb}}{h}}\) cost of \(Q K^{\top}\) and \(A V\).
+Finally, the weighted sum \(A V\) multiplies the \(n \times n\) attention matrix \(A\) by the \(n \times \frac{d_{emb}}{h}\) matrix \(V\), costing \(\BigO{n^2 \frac{d_{emb}}{h}}\).
+Dropping the dominated \(\BigO{n^2}\) term and constant factors yields the complexity of a single attention head:
+\[
+T_{\text{head}} = \BigO{n \frac{d_{emb}^2}{h} + n^2 \frac{d_{emb}}{h}}.
+\]
+
+\paragraph{Multi-Head Attention}
+A multi-head attention layer runs \(h\) attention heads in parallel, which costs \(h \cdot T_{\text{head}} = \BigO{n d_{emb}^2 + n^2 d_{emb}}\). Concatenating the \(h\) head outputs of size \(n \times \frac{d_{emb}}{h}\) into a single matrix \([H_1, \dots, H_h] \in \mathbb{R}^{n \times d_{emb}}\) copies every element at most once, costing \(\BigO{n d_{emb}}\); this term is dominated by the \(\BigO{n d_{emb}^2}\) matrix multiplications. Lastly, multiplying the concatenated matrix \([H_1, \dots, H_h] \in \mathbb{R}^{n \times d_{emb}}\) by the output projection matrix \(W^{(o)} \in \mathbb{R}^{d_{emb} \times d_{emb}}\) costs \(\BigO{n d_{emb}^2}\). Dropping the dominated \(\BigO{n d_{emb}}\) concatenation cost and absorbing the \(\BigO{n d_{emb}^2}\) projection into the existing \(\BigO{n d_{emb}^2}\) term from the parallel heads gives:
+\[
+T_{\text{multihead}} = \BigO{n d_{emb}^2 + n^2 d_{emb}}.
+\]
+
+\paragraph{Transformer Block}
+A complete Transformer block combines multi-head attention with two residual connections, two layer normalizations, and a token-wise \(\MLP\). Each residual connection performs an element-wise addition of two \(n \times d_{emb}\) matrices, costing \(\BigO{n d_{emb}}\).
+For each of the \(n\) tokens, layer normalization calculates mean and variance for each of the \(d_{emb}\) token embedding features across the \(n\) tokens and applies scale and shift over the \(n \times d_{emb}\) matrix, also costing \(\BigO{n d_{emb}}\). 
+Both the residual connections and layer normalizations are dominated by the \(\BigO{n d_{emb}^2}\) costs of multi-head attention and the \(\MLP\).
+The \(\MLP\) is applied to each token and consists of two linear layers with an intermediate hidden dimension \(d_{ff}\) and a non-linear activation in between: the first projection \((n \times d_{emb})(d_{emb} \times d_{ff})\) and the second projection \((n \times d_{ff})(d_{ff} \times d_{emb})\) each cost \(\BigO{n d_{emb} d_{ff}}\), while the element-wise activation costs \(\BigO{n d_{ff}}\) and is dominated by the linear projections. Under the standard assumption \(d_{ff} = \Theta(d_{emb})\), the \(\MLP\) complexity simplifies to \(T_{\MLP} = \BigO{n d_{emb}^2}\).
+Summing all components, dropping the dominated \(\BigO{n d_{emb}}\) terms, and absorbing \(T_{\MLP} = \BigO{n d_{emb}^2}\) into \(T_{\text{multihead}}\) yields the total complexity of one Transformer block:
+\[
+T_{\text{block}} = \BigO{n d_{emb}^2 + n^2 d_{emb}}.
+\]
+
+\noindent
+We must keep both terms since one could dominate the other: if \(d_{emb}\gg n\) the first term dominates the second, while if \(n \gg d_{emb}\) (very long sequences) we observe the vice versa.
+
+We introduced transformers as more convenient than recurrent neural networks, but the computational complexity of LSTM over a sequence of \(n\) tokens is \(\BigO{n d_{emb}^2}\), which is the same for short sequences but lower for very long sequences.
+However, transformers can execute efficiently on massively parallel hardware like GPUs, dropping from the \(\BigO{n}\) temporal steps of LSTM to \(\BigO{1}\), as we will see in the next chapter.
+
+%TODO: Space Complexity?
+
+\subsection{Transformer Usage Patterns}
+As done with RNNs, we now present the general usage patterns of the transformer architecture.
+
+\paragraph{Encoder}
+Transformers can be used to encode the input sequence \(x_{1:n}\).
+Each output token \(\tilde{x}_i\) is conditioned on the entire sequence, just like in bidirectional RNN encoders.
+Though, if we want to encode the sequence in a single vector, two ways are possible: introduce an additional layer that combines the \(n\) output vectors into a single one; prepend a special CLS\footnote{Stands for \textit{class}.} to the input sequence.
+In both cases, the single output vector will be the only one to feed the rest of the network, i.e. the part used for the downstream task. So, in the second case, only \(\tilde{x}_{\text{CLS}}\) will be fed to the rest of the network.
+
+\paragraph{Decoder}
+We can use a transformer as a bidirectional decoder by using each output \(\tilde{x}_i\) for a token-local task like named entity recognition (NER): we can introduce another weight-shared neural network that has one output value per BIO tag.
+In this way, the model can be trained to predict the tag for each token by combining the local loss signals as we did for the RNN decoders.
+
+We can create a unidirectional decoder by applying a mask \(M\in\R^{n\times n}\) to the attention score matrix \(QK^\top\) s.t.
+\[
+    m_{ij} = \begin{cases}
+        -\infty, & i < j \\
+        0, &\text{otherwise}.
+    \end{cases}
+\]
+The resultant matrix \(M\) is a strictly upper diagonal matrix\footnote{An upper diagonal matrix that has zeros on the diagonal.} with \(-\infty\) values:
+\[
+M = \begin{bmatrix}
+    0 & -\infty & -\infty & \cdots & -\infty \\
+    0 & 0 & -\infty & \cdots & -\infty \\
+    0 & 0 & 0 & \ddots & \vdots \\
+    \vdots & \vdots & \vdots & \ddots & -\infty \\
+    0 & 0 & 0 & \cdots & 0
+\end{bmatrix}
+\]
+Summing \(QK^\top + M\) and then applying Softmax will result in a lower diagonal attention matrix \(A\). In fact, every \([QK^\top]_{ij}\) s.t. \(m_{ij}=-\infty\) will result in a zero attention coefficient \(a_{ij} = 0\) since \(e^{-\infty} = 0\).
+Now, suppose we are calculating the new, intermediate representation \(y_i\) of \(x_i\):
+\[
+    y_i = \sum_{j=1}^{n} a_{ij}v_j.
+\]
+Since, \(a_{ij}=0\) for \(j > i\), the values of the tokens at the right of \(x_i\) will not be attended, as their contribution to the new representation of \(x_i\) will be zero:
+\[
+    y_i = \sum_{j=1}^{i} a_{ij}v_{j}.
+\]
+The idea of applying a mask to the attention score matrix is called \keyword{masked attention}. The described mask is a \textit{causal mask} and it's not the only possible one: one could want to enforce the opposite direction (right-to-left) or could implement a sparse mask with \(-\infty\) values in random positions to implement dropout.
+
+A transformer with a causal mask can be naturally used for language modeling training each output \(y_i\), that is now conditioned only on the left context \(x_{1:i}\), to be used as a signal to feed into an additional neural network that calculates the probability distribution of the next token given the preceeding ones.
+
+Such a language model can be then used for auto-regressive generation, just like the RNN generator model represented in figure~\ref{fig:rnn_generator}.
+
+\paragraph{Encoder-Decoder}
+As we have seen for RNNs, pairing an encoder and a decoder creates a sequence-to-sequence model that encodes an input sequence and generates the output sequence with a unidirectional auto-regressive decoder.
+
+The main limitation of sequence-to-sequence RNNs is that the whole input sequence \(x_{1:n}\) had to be encoded in a single context vector \(c\), which often represented a bottleneck.
+Sequence-to-sequence transformers solve this problem by letting the decoder query the entire output sequence of the encoder, instead of a single encoding vector, during the output generation.
+More precisely, starting from an input sequence \(X_{\text{in}}\), the encoder calculates an encoding sequence \(Z\) as output that is then used to calculate two special key and value matrices \(K\) and \(V\), while the decoder calculates, in each of its attention heads, a query matrix \(Q\).
+Then, as we would normally do inside an attention head, \(Q\) and \(K\) are used to calculate \(A\), that is then multiplied by \(V\) to calculate the head output \(\bar{X}_{out}\)
+This mechanism, where we calculate attention with \(K,V\) coming from the encoder output and \(Q\) coming from the decoder block, is called \keyword{cross-attention}.
+Figure~\ref{fig:cross_attention_head} shows the computational graph of a cross-attention head.
+Note that the \(K\) and \(V\) matrices are calculated only with the output \(Z\) of the whole encoder, while a different query matrix \(Q\) is calculated for every attention head of the decoder. This means that in more complex decoder architectures than the one showed in the figure \(K\) and \(V\) are repeatedly used in every decoder attention head of each decoder transformer block.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    line width=0.8pt,
+    font=\small,
+    % Node styles
+    base/.style={
+        rounded corners=3pt,
+        minimum width=1.2cm,
+        minimum height=0.68cm,
+        align=center,
+        draw
+    },
+    inputnode/.style={base, fill=blue!12, draw=blue!65!black},
+    blocknode/.style={
+        base,
+        minimum width=3.0cm,
+        minimum height=0.68cm,
+        fill=gray!10,
+        draw=gray!65!black
+    },
+    qkvnode/.style={base, fill=teal!12, draw=teal!65!black},
+    scalenode/.style={base, fill=red!10, draw=red!65!black},
+    op/.style={
+        circle,
+        minimum size=0.82cm,
+        inner sep=1pt,
+        draw=black!70,
+        fill=black!6,
+        align=center
+    },
+    funcbox/.style={
+        base,
+        minimum width=1.6cm,
+        minimum height=0.64cm,
+        fill=violet!10,
+        draw=violet!65!black
+    },
+    attnnode/.style={base, fill=blue!12, draw=blue!65!black},
+    outnode/.style={base, fill=orange!15, draw=orange!75!black},
+    arr/.style={->, draw=black!75, rounded corners=5pt},
+    varr/.style={->, draw=teal!65!black, thick, rounded corners=5pt}
+]
+
+% -------------------------------------------------------
+% Left Branch: Encoder Stack producing Z (x = -5.2)
+% -------------------------------------------------------
+\node[inputnode] (Xin)  at (-5.2, 0)    {$X_{\mathrm{in}}$};
+\node[blocknode] (TB1)  at (-5.2, 1.35) {Transformer Block};
+\node            (dots) at (-5.2, 2.38) {$\vdots$};
+\node[blocknode] (TB2)  at (-5.2, 3.4)  {Transformer Block};
+\node[attnnode]  (Z)    at (-5.2, 4.8)  {$Z$};
+
+% -------------------------------------------------------
+% Right Branch: Cross-Attention Head
+% -------------------------------------------------------
+% Row 0: Decoder Input (y = 0)
+\node[inputnode] (Xout) at (1.35, 0) {$X_{\mathrm{out}}$};
+
+% Row 1: K and Q Projections (y = 1.45)
+\node[qkvnode] (K) at (-1.35, 1.45) {$K$};
+\node[qkvnode] (Q) at ( 1.35, 1.45) {$Q$};
+
+% Row 2: First Product & Scaling Factor (y = 2.9)
+\node[op]        (prod1) at (0,    2.9) {$\mathrm{prod}$};
+\node[scalenode] (scale) at (2.45, 2.9) {$\displaystyle\frac{1}{\sqrt{d}}$};
+
+% Row 3: Softmax (y = 4.35)
+\node[funcbox] (softmax) at (0, 4.35) {$\operatorname{Softmax}$};
+
+% Row 4: Value V (left) & Attention Matrix A (right) (y = 5.65)
+\node[qkvnode]  (V) at (-2.0, 5.65) {$V$};
+\node[attnnode] (A) at ( 0,   5.65) {$A$};
+
+% Row 5: Second Product (y = 6.95)
+\node[op] (prod2) at (-1.0, 6.95) {$\mathrm{prod}$};
+
+% Row 6: Output Representation X_out tilde (y = 8.35)
+\node[outnode] (XoutTilde) at (-1.0, 8.35) {$\tilde{X}_{\mathrm{out}}$};
+
+% -------------------------------------------------------
+% Connections: Bottom-up orthogonal flow
+% -------------------------------------------------------
+% Encoder stack: X_in -> TB1 -> ... -> TB2 -> Z
+\draw[arr] (Xin.north)  -- (TB1.south);
+\draw[arr] (TB1.north)  -- (dots.south);
+\draw[arr] (dots.north) -- (TB2.south);
+\draw[arr] (TB2.north)  -- (Z.south);
+
+% Z -> K and V
+\draw[arr]  (Z.east) -- ++(1.35, 0) |- (K.west);
+\draw[varr] (Z.east) -- ++(1.35, 0) |- (V.west);
+
+% X_out -> Q
+\draw[arr] (Xout.north) -- (Q.south);
+
+% K, Q, and 1/sqrt(d) -> prod1
+\draw[arr] (K.north)    |- ([yshift=-0.16cm]prod1.west);
+\draw[arr] (Q.north)    |- ([yshift=-0.16cm]prod1.east);
+\draw[arr] (scale.west) -- (prod1.east);
+
+% prod1 -> Softmax -> A
+\draw[arr] (prod1.north)   -- (softmax.south);
+\draw[arr] (softmax.north) -- (A.south);
+
+% V and A -> prod2
+\draw[varr] (V.north) |- (prod2.west);
+\draw[arr]  (A.north) |- (prod2.east);
+
+% prod2 -> X_out tilde
+\draw[arr] (prod2.north) -- (XoutTilde.south);
+
+\end{tikzpicture}
+\caption{Bottom-up computational graph of a cross-attention head.}
+\label{fig:cross_attention_head}
+\end{figure}
+
+\noindent
+Sequence-to-sequence transformers have brought machine translation, as well as image captioning and others, to new performance peaks.
 
